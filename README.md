@@ -21,6 +21,7 @@ Personal Hammerspoon configuration for macOS automation — window management, S
 | `whatcable` | Menubar view of USB-C/Thunderbolt port data (link speed, cable capabilities, charging, displays, connected device tree, cable trust warnings) via the [whatcable](https://github.com/darrylmorley/whatcable) CLI; refreshes on USB/power/display changes | — |
 | `keyboard_lock` | Locks the keyboard so you can clean it: a full-screen overlay plus an event tap that swallows keys, modifiers and media keys; a hold of Esc or the mouse button for 3 seconds unlocks | Ctrl+Alt+K |
 | `voice_mode` | Voice conversations with Claude Code: reads Claude's replies aloud with the default system voice and sends your push-to-talk dictation to the Claude Code session (straight into its iTerm or Orca terminal without moving focus, otherwise to its window). Pressing fn+Space while it talks stops the speech, and cancels Claude's turn if it is still working. Turned on and off by the `voice-mode` Claude Code skill | fn+Space / fn+Shift (while on) |
+| `notify` | Sticky notifications from Claude Code: a row in a panel that hangs from the top center of every screen in the stt pill style (around the notch on a MacBook) and stays until clicked. Clicking it goes back to the session's iTerm tab or Orca terminal; × dismisses it. Later notifications from the same session update its row, and submitting a prompt in that session dismisses it. Sent by `~/.claude/hooks/notify.py` when Claude needs a permission or input, or ends a turn of 30 s or more, and by the `notify` Claude Code skill. Nothing shows while you're looking at that iTerm session or Orca terminal | — |
 | `stall_log` | Writes keyboard delay data to `~/Library/Logs/hammerspoon-stall.log`: each time the Hammerspoon main thread blocks for more than 0.5 s (with the last 1000 characters of the console), and each key event that arrives more than 150 ms late | — |
 
 ## Hotkeys
@@ -136,6 +137,7 @@ Launchers such as Tinycast can trigger actions with a custom shell command, for 
 | `hammerspoon://stt-history` | Show the STT history |
 | `hammerspoon://stt-settings` | Toggle the STT settings |
 | `hammerspoon://keyboard-lock` | Lock the keyboard |
+| `hammerspoon://notify?title=&body=&id=&tint=&iterm=&orca=` | Show a sticky notification. A matching `id` updates its row; `tint` is `red` or `blue`; `iterm` (`$ITERM_SESSION_ID`) or `orca` (`$ORCA_TERMINAL_HANDLE`) is where a click goes. `?clear=1` dismisses all |
 
 ## File Structure
 
