@@ -23,6 +23,7 @@ Personal Hammerspoon configuration for macOS automation — window management, S
 | `keyboard_lock` | Locks the keyboard so you can clean it: a full-screen overlay plus an event tap that swallows keys, modifiers and media keys; a hold of Esc or the mouse button for 3 seconds unlocks | Ctrl+Alt+K |
 | `voice_mode` | Voice conversations with Claude Code: reads Claude's replies aloud with the default system voice and sends your push-to-talk dictation to the Claude Code session (straight into its iTerm or Orca terminal without moving focus, otherwise to its window). Pressing fn+Space while it talks stops the speech, and cancels Claude's turn if it is still working. Turned on and off by the `voice-mode` Claude Code skill | fn+Space / fn+Shift (while on) |
 | `notify` | Sticky notifications from Claude Code: a row in a panel that hangs from the top center of every screen in the stt pill style (around the notch on a MacBook) and stays until clicked. Clicking it goes back to the session's iTerm tab or Orca terminal; × dismisses it. Later notifications from the same session update its row, and submitting a prompt in that session dismisses it. Sent by `~/.claude/hooks/notify.py` when Claude needs a permission or input, or ends a turn of 30 s or more, and by the `notify` Claude Code skill. Nothing shows while you're looking at that iTerm session or Orca terminal | — |
+| `ntfy` | Shows messages from your [ntfy.sh](https://ntfy.sh) topics as macOS notifications. Clicking one opens its link, if it has one. Urgent (priority 5) messages play a sound. Topics are read from the Keychain, so they never end up in this repo; the module stays off without them | — |
 | `stall_log` | Writes keyboard delay data to `~/Library/Logs/hammerspoon-stall.log`: each time the Hammerspoon main thread blocks for more than 0.5 s (with the last 1000 characters of the console), and each key event that arrives more than 150 ms late | — |
 
 ## Hotkeys
@@ -188,6 +189,9 @@ security add-generic-password -a "$USER" -s "klipy-api-key" -w "YOUR_API_KEY"
 
 # Mistral API key for STT post-processing (optional — omit to disable)
 security add-generic-password -a "$USER" -s "mistral-api-key" -w "YOUR_API_KEY"
+
+# ntfy.sh topics to receive as macOS notifications, comma-separated (optional — omit to disable)
+security add-generic-password -a "$USER" -s "ntfy-topics" -w "topic-a,topic-b"
 ```
 
 ### STT Daemon

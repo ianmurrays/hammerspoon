@@ -18,6 +18,7 @@ local keyboardLock = require("keyboard_lock")
 local stallLog = require("stall_log")
 local voiceMode = require("voice_mode")
 local notify = require("notify")
+local ntfy = require("ntfy")
 
 -- Read Slack token from macOS Keychain
 -- One-time setup: security add-generic-password -a "$USER" -s "slack-status-token" -w "xoxp-your-token-here"
@@ -156,6 +157,10 @@ voiceMode.init({ stt = stt })
 
 -- Initialize Notify (sticky notifications from Claude Code: hammerspoon://notify)
 notify.init()
+
+-- Initialize ntfy (macOS notifications from ntfy.sh topics; topics live in the Keychain, off when missing)
+-- One-time setup: security add-generic-password -a "$USER" -s "ntfy-topics" -w "topic-a,topic-b"
+ntfy.init({ topics = getKeychainPassword("ntfy-topics", os.getenv("USER")) })
 
 -- Initialize Clipboard History (Ctrl+Alt+V to show)
 clipboardHistory.init({})
