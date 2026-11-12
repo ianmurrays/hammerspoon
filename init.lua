@@ -5,6 +5,7 @@ local scratchpad = require("scratchpad")
 local batteryIndicator = require("battery_indicator")
 local hyperduck = require("hyperduck")
 local windowManager = require("window_manager")
+local windowLayouts = require("window_layouts")
 local gifFinder = require("gif_finder")
 local screenBlur = require("screen_blur")
 local stt = require("stt")
@@ -126,6 +127,9 @@ hyperduck.init({})
 -- Initialize Window Manager (Rectangle-style shortcuts)
 windowManager.init({})
 
+-- Initialize Window Layouts (saved window positions per display set, from the unified menu)
+windowLayouts.init({})
+
 -- Initialize GIF Finder (Ctrl+Option+G to toggle)
 -- One-time setup: security add-generic-password -a "$USER" -s "klipy-api-key" -w "YOUR_API_KEY"
 local klipyApiKey = getKeychainPassword("klipy-api-key", os.getenv("USER"))
@@ -177,6 +181,7 @@ unifiedMenu.init({
 	screenBlur = screenBlur,
 	clipboardHistory = clipboardHistory,
 	keyboardLock = keyboardLock,
+	windowLayouts = windowLayouts,
 })
 
 -- URL actions for launchers (e.g. Tinycast custom command: open -g hammerspoon://scratchpad)

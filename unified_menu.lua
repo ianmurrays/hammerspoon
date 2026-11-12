@@ -1,6 +1,6 @@
 -- Unified Menu Module for Hammerspoon
 -- Combines hyperduck, scratchpad, slack_status, screen_blur, clipboard_history and
--- keyboard_lock into a single menubar
+-- keyboard_lock and window_layouts into a single menubar
 
 local M = {}
 
@@ -81,6 +81,15 @@ local function buildUnifiedMenu()
         end
     end
 
+    -- Separator
+    table.insert(menu, { title = "-" })
+
+    -- Window Layouts section
+    table.insert(menu, { title = "Window Layouts", disabled = true })
+    for _, item in ipairs(modules.windowLayouts and modules.windowLayouts.getMenuItems() or {}) do
+        table.insert(menu, item)
+    end
+
     return menu
 end
 
@@ -109,6 +118,7 @@ function M.init(cfg)
     modules.screenBlur = cfg.screenBlur
     modules.clipboardHistory = cfg.clipboardHistory
     modules.keyboardLock = cfg.keyboardLock
+    modules.windowLayouts = cfg.windowLayouts
 
     -- Create menubar
     menubarItem = hs.menubar.new()

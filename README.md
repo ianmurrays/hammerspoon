@@ -7,6 +7,7 @@ Personal Hammerspoon configuration for macOS automation — window management, S
 | Module | Purpose | Hotkey |
 |---|---|---|
 | `window_manager` | Rectangle-style window tiling with fraction cycling (1/2, 1/3, 2/3) | Ctrl+Alt+Cmd + arrows/F/Home/End |
+| `window_layouts` | Stay-style window positions per display set: "Save layout for these displays" in the unified menu records every visible window (app, title, screen, position); when the same set of displays connects again, the windows go back to their saved places, and windows those apps open later are moved into a free saved slot | — |
 | `scratchpad` | Encrypted markdown editor synced via iCloud | Ctrl+Alt+S |
 | `gif_finder` | GIF search via Klipy API with favorites and recents, copies URL to clipboard | Ctrl+Alt+G |
 | `slack_status` | Auto-updates Slack status based on WiFi network; manual overrides and custom status via menu | — |
@@ -16,7 +17,7 @@ Personal Hammerspoon configuration for macOS automation — window management, S
 | `stt` | Local speech-to-text via a daemon with 2 backends (parakeet-mlx or Apple SpeechTranscriber), optional LLM post-processing, audio tones, media pause/resume, transcription history viewer, and a settings panel for vocabulary and per-app LLM styles | fn+Space (toggle) / fn+Shift (hold; +Ctrl also presses Return) / Ctrl+Alt+H (history) / Ctrl+Alt+W (settings) |
 | `clipboard_history` | Clipboard history with search, auto-skips password manager entries, 30-day retention | Ctrl+Alt+V |
 | `mouse_grid` | Keyboard-driven mouse (Mouseless-style): full-screen hint grid for click, right/double click, drag & drop, and scrolling; element hints mode (Shortcat-style, via the Accessibility API); free mode for smooth relative cursor movement | Tap left Cmd (grid) / Double-tap left Cmd (hints) / Tap left Alt (free) |
-| `unified_menu` | Combines Slack Status, Hyperduck, Scratchpad, Screen Blur, Clipboard History, and Keyboard Lock into a single menubar item | — |
+| `unified_menu` | Combines Slack Status, Hyperduck, Scratchpad, Screen Blur, Clipboard History, Keyboard Lock, and Window Layouts into a single menubar item | — |
 | `eject_lock` | Locks the screen when the Magic Keyboard's Eject key is double-tapped; holding Eject for 4 seconds runs the "Eject TimeMachine Disk" macOS Shortcut, with a toast counting down from the press (modifier combos like Cmd+Alt+Eject pass through untouched) | Double-tap Eject / Hold Eject 4s |
 | `whatcable` | Menubar view of USB-C/Thunderbolt port data (link speed, cable capabilities, charging, displays, connected device tree, cable trust warnings) via the [whatcable](https://github.com/darrylmorley/whatcable) CLI; refreshes on USB/power/display changes | — |
 | `keyboard_lock` | Locks the keyboard so you can clean it: a full-screen overlay plus an event tap that swallows keys, modifiers and media keys; a hold of Esc or the mouse button for 3 seconds unlocks | Ctrl+Alt+K |
@@ -165,7 +166,7 @@ All 5 webviews are borderless, transparent launcher panels made by `panel.lua`. 
 | Scratchpad | ⌘↵ turn the cursor's line into a task, or check and uncheck it, Esc save and close |
 | Slack custom status | Type to filter presets or set free text (`:emoji: text` sets a custom emoji), ↵ set, ⇥ emoji grid, ⌥←→ duration, ⌘⌫ clear status |
 
-Alerts from `stt`, `eject_lock`, and `whatcable` use the canvas toasts in `toast.lua`.
+Alerts from `stt`, `eject_lock`, `whatcable`, and `window_layouts` use the canvas toasts in `toast.lua`.
 
 ## Setup
 
