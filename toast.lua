@@ -1,8 +1,10 @@
 -- Capsule toasts drawn with hs.canvas, replacing hs.alert for module notices.
--- toast.show({icon=, title=, detail=, tint=, seconds=, segments=, active=})
+-- toast.show({icon=, title=, detail=, tint=, seconds=, segments=, active=, replace=})
 --   icon: short string in a 28px circle; tint: "red" | "blue" | nil
 --   detail: optional monospace second line
 --   segments/active: optional segmented control (e.g. locales) with the active index highlighted
+--   replace: a canvas from an earlier show; it's swapped for this one in its slot, with no fade
+-- toast.hide(c) removes a toast before its seconds run out
 
 local M = {}
 
@@ -39,7 +41,18 @@ local function freeSlot()
     return i
 end
 
+function M.hide(c)
+    for i, v in pairs(live) do
+        if v == c then
+            live[i] = nil
+            c:delete()
+            return
+        end
+    end
+end
+
 function M.show(opts)
+    if opts.replace then M.hide(opts.replace) end
     local tint = TINTS[opts.tint] or NEUTRAL
     local elements = {}
     local x = 8 + 28 + 10 -- left pad + icon + gap
@@ -131,9 +144,10 @@ function M.show(opts)
     c:level(hs.canvas.windowLevels.overlay)
     c:behavior({ "canJoinAllSpaces", "stationary" })
     live[slot] = c
-    c:show(0.15)
+    c:show(opts.replace and 0 or 0.15)
 
     hs.timer.doAfter(opts.seconds or 2, function()
+        if live[slot] ~= c then return end -- already hidden
         live[slot] = nil
         c:delete(0.2)
     end)

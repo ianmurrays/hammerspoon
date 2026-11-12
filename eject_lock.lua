@@ -15,16 +15,26 @@ local HOLD_SECONDS = 4
 local tap
 local lastTap = 0
 local holdTimer
+local holdToast
 
 local function cancelHold()
   if holdTimer then
     holdTimer:stop()
     holdTimer = nil
   end
+  if holdToast then
+    toast.hide(holdToast)
+    holdToast = nil
+  end
+end
+
+local function showCountdown(left)
+  -- seconds outlasts the 1s tick, so the next tick's replace (or cancelHold) removes it
+  holdToast = toast.show({ icon = tostring(left), title = "Hold to eject Time Machine disk", seconds = 1.5, replace = holdToast })
 end
 
 local function runShortcut()
-  holdTimer = nil
+  cancelHold()
   lastTap = 0 -- a tap right after a hold must not count as half of a double-tap
   toast.show({ icon = "⏏", title = "Ejecting Time Machine disk…" })
   -- ponytail: no single-flight guard — a second run needs another deliberate 4s hold.
@@ -76,7 +86,12 @@ function M.init(cfg)
       hs.caffeinate.lockScreen()
     else
       lastTap = now
-      holdTimer = hs.timer.doAfter(HOLD_SECONDS, runShortcut)
+      local left = HOLD_SECONDS
+      showCountdown(left)
+      holdTimer = hs.timer.doEvery(1, function()
+        left = left - 1
+        if left > 0 then showCountdown(left) else runShortcut() end
+      end)
     end
     return true -- consume so macOS doesn't also handle the press
   end)
