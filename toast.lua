@@ -20,6 +20,7 @@ local TINTS = {
 local NEUTRAL = { bg = { white = 1, alpha = 0.1 }, fg = { white = 1 } }
 
 local live = {} -- slot index -> canvas
+local timers = {} -- canvas -> hide timer; held here so Lua's GC can't collect it before it fires
 local measurer = nil
 
 local function styled(text, size, color, mono)
@@ -45,6 +46,7 @@ function M.hide(c)
     for i, v in pairs(live) do
         if v == c then
             live[i] = nil
+            timers[c] = nil
             c:delete()
             return
         end
@@ -146,7 +148,8 @@ function M.show(opts)
     live[slot] = c
     c:show(opts.replace and 0 or 0.15)
 
-    hs.timer.doAfter(opts.seconds or 2, function()
+    timers[c] = hs.timer.doAfter(opts.seconds or 2, function()
+        timers[c] = nil
         if live[slot] ~= c then return end -- already hidden
         live[slot] = nil
         c:delete(0.2)
