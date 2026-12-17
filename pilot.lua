@@ -11,6 +11,7 @@
 -- every answer. Only this key turns it on, and it ends with the session.
 -- Ctrl+Alt+T opens a text box instead, for when you can't talk: answers to typed requests are shown in
 -- the panel and not spoken.
+-- The panel keeps the whole session: what you asked, what Pilot did and what it answered. Scroll over it.
 -- ~/Library/Logs/hammerspoon-pilot.log has every request, action and failure.
 -- pilot_memory.lua keeps what Pilot learns: facts, skills and the weekly review of that log.
 -- Opus reads mail and windows but has no tools. Its answer goes straight to you, and
@@ -54,8 +55,7 @@ local session = 0         -- bumped on every on/off; callbacks from an older ses
 local gen = 0             -- bumped by an interruption; an action from an older gen stops
 local running = false     -- working on a request
 local paused = false      -- you are talking or typing
-local quiet = false       -- you typed last: answers go in the panel instead of being spoken
-local reply = ""          -- the answer in the panel while quiet
+local quiet = false       -- you typed last: answers are only shown, not spoken
 local box, typed          -- the text box, and while it is open the function that takes its text
 local toolBusy = false    -- tools of the last reply are still running
 local requests = 0
@@ -67,9 +67,12 @@ local messages, inbox = {}, {}
 local pending = nil       -- {question, detail, yes = fn, no = fn(reason)} waiting for your answer
 local lastList = nil      -- {pid, title, items} that the numbers in `press` refer to
 local lastDraft = nil     -- {pid, title, text} typed by ask_opus, for "make it shorter"
-local steps, request = {}, ""
+local turns = {}          -- the session as the panel shows it: {request, steps, answer}, newest last
+local steps = {}          -- steps of the newest turn
+local MAX_TURNS = 50
+local scrollTop = nil     -- pt of history above the visible part once you scroll; nil shows the newest turn
 local synth, queue = nil, {}
-local panel, outline, hotkey, escTap, lockWatcher, handsFreeHotkey, typeHotkey, reviewTimer
+local panel, outline, hotkey, escTap, lockWatcher, handsFreeHotkey, typeHotkey, reviewTimer, scrollTap
 local systemPrompt = ""   -- SYSTEM plus your soul, memory and skill list, read when a session starts
 local tasks = {}          -- running hs.task objects, so Lua's GC can't collect them
 local opusTask = nil
@@ -209,13 +212,21 @@ local function isStuck(why)
     return not (why:find("^Interrupted") or why:lower():find("the user said") or why:find("The user took the mouse"))
 end
 
+-- Which part of the panel's history to show: its first pt and its height. turnTop: where the newest turn
+-- starts. Compact shows only that turn, until you scroll. A turn that doesn't fit shows from its start.
+local function historyView(total, turnTop, max, compact, top)
+    local view = math.max(0, math.min(compact and not top and total - turnTop or total, max))
+    return math.max(0, math.min(top or turnTop, total - view)), view
+end
+
 local function curlQuote(s)
     return '"' .. s:gsub("\\", "\\\\"):gsub('"', '\\"'):gsub("\n", "\\n"):gsub("\r", "\\r"):gsub("\t", "\\t") .. '"'
 end
 
 M._pure = {isRisky = isRisky, urlNeedsConfirm = urlNeedsConfirm, answer = answer,
     takeSentences = takeSentences, curlQuote = curlQuote, badInput = badInput,
-    parseWhen = parseWhen, newestMail = newestMail, transcript = transcript, isStuck = isStuck}
+    parseWhen = parseWhen, newestMail = newestMail, transcript = transcript, isStuck = isStuck,
+    historyView = historyView}
 
 -- ── Panel and outline ─────────────────────────────────────────────
 -- Same surface, dots, badges and key hints as the stt pill and the launcher panels.
@@ -233,49 +244,83 @@ local function styled(s, size, color, opts)
             lineSpacing = opts.wrap and 3 or nil}})
 end
 
+-- Canvas can't measure wrapped text, so this wraps it by word widths
+local widths, counted = {}, {} -- both emptied when a session ends
+local function countLines(str, fontSize, inner)
+    local key = fontSize .. str
+    if counted[key] then return counted[key] end
+    local function width(word)
+        local key = fontSize .. word
+        widths[key] = widths[key] or hs.drawing.getTextDrawingSize(styled(word, fontSize, WHITE)).w
+        return widths[key]
+    end
+    local space, lines = width("a a") - 2 * width("a"), 0
+    for para in (str .. "\n"):gmatch("(.-)\n") do
+        local x = 0
+        lines = lines + 1
+        for word in para:gmatch("%S+") do
+            local w = width(word)
+            if x > 0 and x + space + w > inner then lines, x = lines + 1, 0 end
+            x = x + (x > 0 and space or 0) + w
+            if x > inner then lines = lines + math.floor(x / inner); x = x % inner end -- a word longer than a line
+        end
+    end
+    counted[key] = lines
+    return lines
+end
+
+local shown = nil -- {frame, top, total, view}: the history as drawn, for scrolling
+
 local function drawPanel()
-    if panel then panel:delete(); panel = nil end
-    if not on then return end
-    local els, y = {}, 0  -- y: from the top of the card
+    if not on then
+        if panel then panel:delete(); panel = nil end
+        shown, widths, counted = nil, {}, {}
+        return
+    end
+    local els, y = {}, 0  -- of the section being drawn; y from its top
     local function add(e) els[#els + 1] = e end
     local function size(st)
         local s = hs.drawing.getTextDrawingSize(st)
         return math.ceil(s.w) + 2, math.ceil(s.h)
     end
     local function dot(x, mid, hex)
-        local c = {x = MARGIN + x + 4, y = MARGIN + mid}
-        add({type = "circle", center = c, radius = 5.5, action = "fill", fillColor = {hex = hex, alpha = 0.25}})
-        add({type = "circle", center = c, radius = 4, action = "fill", fillColor = {hex = hex}})
+        for radius, alpha in pairs({[5.5] = 0.25, [4] = 1}) do
+            add({type = "circle", center = {x = MARGIN + x + 4, y = mid}, radius = radius, action = "fill", fillColor = {hex = hex, alpha = alpha}})
+        end
     end
     -- One line of text centred on mid, cut off at maxW. Returns its width
     local function line(st, x, mid, maxW)
         local w, h = size(st)
         w = math.min(w, maxW or w)
-        add({type = "text", text = st, frame = {x = MARGIN + x, y = MARGIN + mid - h / 2, w = w, h = h + 2}})
+        add({type = "text", text = st, frame = {x = MARGIN + x, y = mid - h / 2, w = w, h = h + 2}})
         return w
     end
     local function badge(label, x, mid)
         local st = styled(label, 10, {red = 235 / 255, green = 235 / 255, blue = 245 / 255, alpha = 0.8})
         local w, h = size(st)
         add({type = "rectangle", action = "fill", fillColor = {white = 1, alpha = 0.1}, roundedRectRadii = {xRadius = 4, yRadius = 4},
-            frame = {x = MARGIN + x, y = MARGIN + mid - h / 2 - 2, w = w + 10, h = h + 4}})
+            frame = {x = MARGIN + x, y = mid - h / 2 - 2, w = w + 10, h = h + 4}})
         line(st, x + 5, mid)
         return w + 10
     end
-    -- Wrapped text at y. Canvas can't measure wrapped text, so the height comes from each paragraph's width
+    -- Wrapped text at y
     local function block(str, fontSize, color, maxLines)
-        local inner, lines = W - 2 * PAD, 0
-        for para in (str .. "\n"):gmatch("(.-)\n") do
-            lines = lines + math.max(1, math.ceil(size(styled(para, fontSize, color)) * 1.1 / inner))
-        end
+        local inner = W - 2 * PAD
+        local lines = math.min(countLines(str, fontSize, inner - 4), maxLines or math.huge)
         local _, lineH = size(styled("Ag", fontSize, color))
-        local h = math.min(lines, maxLines) * (lineH + 3)
-        add({type = "text", text = styled(str, fontSize, color, {wrap = true}), frame = {x = MARGIN + PAD, y = MARGIN + y, w = inner, h = h + 2}})
+        local h = lines * (lineH + 3)
+        add({type = "text", text = styled(str, fontSize, color, {wrap = true}), frame = {x = MARGIN + PAD, y = y, w = inner, h = h + 2}})
         y = y + h
     end
     local function separator()
-        add({type = "rectangle", action = "fill", fillColor = {white = 1, alpha = 0.08}, frame = {x = MARGIN, y = MARGIN + y, w = W, h = 1}})
+        add({type = "rectangle", action = "fill", fillColor = {white = 1, alpha = 0.08}, frame = {x = MARGIN, y = y, w = W, h = 1}})
         y = y + 1
+    end
+    -- Ends the section: its elements and height
+    local function section()
+        local done, h = els, y
+        els, y = {}, 0
+        return done, h
     end
 
     local status, hex = "Ready", GRAY
@@ -288,14 +333,17 @@ local function drawPanel()
     x = x + badge(status, x, 22) + 6
     if handsFree then badge("Hands-free", x, 22) end
     y = 44
+    local header, headerH = section()
 
-    if request ~= "" then
+    local turnTop = 0
+    for n, turn in ipairs(turns) do
+        if n == #turns then turnTop = y end
         separator()
         y = y + 11
-        block(request, 13, DIM, 3)
+        block(turn.request, 13, DIM, 3)
         y = y + 8
-        for i = math.max(1, #steps - 7), #steps do
-            local s, mid = steps[i], y + 12
+        for i = math.max(1, #turn.steps - 7), #turn.steps do
+            local s, mid = turn.steps[i], y + 12
             if s.state == "run" then dot(PAD, mid, BLUE)
             elseif s.state == "ask" then dot(PAD, mid, YELLOW)
             elseif s.state == "ok" then line(styled("✓", 11, {hex = GREEN}), PAD, mid)
@@ -304,15 +352,14 @@ local function drawPanel()
             line(styled(s.text, 13, live and WHITE or DIM), PAD + 18, mid, W - 2 * PAD - 18)
             y = y + 24
         end
+        if turn.answer ~= "" then
+            y = y + 4
+            block(turn.answer, 13, WHITE)
+            y = y + 4
+        end
         y = y + 8
     end
-
-    if reply ~= "" then
-        separator()
-        y = y + 12
-        block(reply, 13, WHITE, 40) -- ponytail: cut off after 40 lines; SHOW_RULES asks Opus for less
-        y = y + 12
-    end
+    local history, historyH = section()
 
     if pending then
         separator()
@@ -324,13 +371,12 @@ local function drawPanel()
         for i, b in ipairs({{"no", "Cancel", {white = 1, alpha = 0.1}}, {"yes", "Confirm", {hex = BLUE}}}) do
             local bx = MARGIN + PAD + (i - 1) * (bw + 8)
             add({id = b[1], type = "rectangle", action = "fill", fillColor = b[3], trackMouseUp = true,
-                roundedRectRadii = {xRadius = 15, yRadius = 15}, frame = {x = bx, y = MARGIN + y, w = bw, h = 30}})
+                roundedRectRadii = {xRadius = 15, yRadius = 15}, frame = {x = bx, y = y, w = bw, h = 30}})
             add({id = b[1], type = "text", text = styled(b[2], 13, WHITE, {align = "center"}), trackMouseUp = true,
-                frame = {x = bx, y = MARGIN + y + 7, w = bw, h = 18}})
+                frame = {x = bx, y = y + 7, w = bw, h = 18}})
         end
         y = y + 30 + 14
     end
-
     separator()
     x = PAD
     local talk = {"fn", "Space", pending and "Say yes or no" or running and "Interrupt" or "Talk"}
@@ -341,27 +387,76 @@ local function drawPanel()
         x = x + line(styled(hint[3], 12, DIMMER), x, y + 18) + 16
     end
     y = y + 36
+    local footer, footerH = section()
 
+    -- While Pilot uses the Mac the panel is small, so it hides less of what you want to see
     local f = hs.screen.mainScreen():frame()
-    panel = hs.canvas.new({x = f.x + f.w - W - 12 - MARGIN, y = f.y + 12 - MARGIN, w = W + 2 * MARGIN, h = y + 2 * MARGIN})
-    panel[1] = {type = "rectangle", action = "strokeAndFill", frame = {x = MARGIN, y = MARGIN, w = W, h = y},
+    local max = math.min(f.h * 0.6, f.h - 24 - headerH - footerH)
+    local top, view = historyView(historyH, turnTop, max, running and not paused, scrollTop)
+    local all = {}
+    -- Puts a section at `at`, leaving out what is outside from..to
+    local function place(list, at, from, to)
+        for _, e in ipairs(list) do
+            local box = e.frame or e.center
+            local h = e.frame and box.h or 12
+            if box.y + h > from and box.y - 12 < to then
+                box.y = MARGIN + at + box.y - from
+                all[#all + 1] = e
+            end
+        end
+    end
+    local height = headerH + view + footerH
+    all[1] = {type = "rectangle", action = "strokeAndFill", frame = {x = MARGIN, y = MARGIN, w = W, h = height},
         roundedRectRadii = {xRadius = RADIUS, yRadius = RADIUS},
         fillColor = {red = 28 / 255, green = 28 / 255, blue = 30 / 255, alpha = 0.97},
         strokeColor = {white = 1, alpha = 0.16}, strokeWidth = 1,
         withShadow = true, shadow = {blurRadius = 24, color = {alpha = 0.35}, offset = {h = -8, w = 0}}}
-    panel:appendElements(els)
-    panel:level(hs.canvas.windowLevels.overlay)
-    panel:behavior({"canJoinAllSpaces", "stationary"})
-    panel:clickActivating(false)
-    -- Without a callback, clicks go through to the window below
-    if pending then
-        panel:mouseCallback(function(_, _, id)
-            local p = pending
-            if not p or (id ~= "yes" and id ~= "no") then return end
-            hs.timer.doAfter(0, function() if pending == p then M._click(id) end end) -- not from inside its own callback
-        end)
+    place(header, 0, 0, headerH)
+    if view > 0 then
+        all[#all + 1] = {type = "rectangle", action = "clip", frame = {x = MARGIN, y = MARGIN + headerH, w = W, h = view}}
+        place(history, headerH, top, top + view)
+        all[#all + 1] = {type = "resetClip"}
+        all[#all + 1] = {type = "rectangle", action = "fill", fillColor = {white = 1, alpha = 0.08}, frame = {x = MARGIN, y = MARGIN + headerH, w = W, h = top > 0 and 1 or 0}}
+        if historyH > view then
+            local thumb = math.max(24, view * view / historyH)
+            all[#all + 1] = {type = "rectangle", action = "fill", fillColor = {white = 1, alpha = 0.25}, roundedRectRadii = {xRadius = 1.5, yRadius = 1.5},
+                frame = {x = MARGIN + W - 7, y = MARGIN + headerH + 4 + (view - 8 - thumb) * top / (historyH - view), w = 3, h = thumb}}
+        end
     end
-    panel:show()
+    place(footer, headerH + view, 0, footerH)
+
+    local frame = {x = f.x + f.w - W - 12 - MARGIN, y = f.y + 12 - MARGIN, w = W + 2 * MARGIN, h = height + 2 * MARGIN}
+    shown = {frame = {x = frame.x + MARGIN, y = frame.y + MARGIN, w = W, h = height}, top = top, total = historyH, view = view}
+    if not panel then
+        panel = hs.canvas.new(frame)
+        panel:level(hs.canvas.windowLevels.overlay)
+        panel:behavior({"canJoinAllSpaces", "stationary"})
+        panel:clickActivating(false)
+        panel:show()
+    end
+    panel:frame(frame)
+    panel:replaceElements(all)
+    -- Without a callback, clicks go through to the window below
+    panel:mouseCallback(pending and function(_, _, id)
+        local p = pending
+        if not p or (id ~= "yes" and id ~= "no") then return end
+        hs.timer.doAfter(0, function() if pending == p then M._click(id) end end) -- not from inside its own callback
+    end or nil)
+end
+
+-- Scrolling over the panel moves its history, and not the window below. Redraws at most 60 times a second
+local scrollTimer
+local function onScroll(e)
+    local at, f = e:location(), shown and shown.frame
+    if not f or shown.total <= shown.view or at.x < f.x or at.x > f.x + f.w or at.y < f.y or at.y > f.y + f.h then return false end
+    local by = e:getProperty(hs.eventtap.event.properties.scrollWheelEventPointDeltaAxis1)
+    scrollTop = math.max(0, math.min((scrollTop or shown.top) - by, shown.total))
+    scrollTimer = scrollTimer or hs.timer.doAfter(1 / 60, function()
+        scrollTimer = nil
+        drawPanel()
+        if scrollTop and shown then scrollTop = shown.top end
+    end)
+    return true
 end
 
 local function addStep(text, state)
@@ -503,12 +598,16 @@ local function say(text)
     speakNext()
 end
 
--- An answer: spoken, or in the panel when you typed
-local function tell(text)
-    if not quiet then return say(text) end
-    text = text:gsub("[`*#]", ""):match("^%s*(.-)%s*$")
-    reply = reply .. (reply ~= "" and "\n\n" or "") .. text
-    drawPanel()
+-- An answer: always in the panel, and spoken unless you typed. sep: what goes before it when the turn
+-- already has an answer
+local function tell(text, sep)
+    local shownText = text:gsub("[`*#]", ""):match("^%s*(.-)%s*$")
+    local turn = turns[#turns]
+    if turn and shownText ~= "" then
+        turn.answer = turn.answer .. (turn.answer ~= "" and (sep or "\n\n") or "") .. shownText
+        drawPanel()
+    end
+    if not quiet then say(text) end
 end
 
 local function silence()
@@ -804,18 +903,18 @@ local function askOpus(input, alive, done)
         if input.revise and lastDraft then
             content = content .. "<previous_draft>\n" .. lastDraft.text .. "\n</previous_draft>\n\nRewrite the previous draft.\n"
         end
-        local buf = ""
+        local buf, sep = "", nil
         opus(system, content .. "Instruction: " .. input.instruction, function(chunk)
             if typing or quiet or not alive() then return end
             local sentences
             sentences, buf = takeSentences(buf .. chunk)
-            for _, s in ipairs(sentences) do say(s) end
+            for _, s in ipairs(sentences) do tell(s, sep); sep = " " end
         end, function(ok, text)
             if not alive() then return done(false, "Interrupted.") end
             if not ok then return done(false, text) end
             local _, words = text:gsub("%S+", "")
             if not typing then
-                tell(quiet and text or buf)
+                tell(quiet and text or buf, sep)
                 return done(true, (quiet and "Shown to the user, " or "Spoken to the user, ") .. "word for word. Don't repeat or add to it:\n" .. text)
             end
             typeHere(text, alive, input.revise, function(typed, what, list)
@@ -1440,12 +1539,13 @@ local function hear(text)
     if answer(text) == "off" then return hs.timer.doAfter(0, M.off) end -- after stt has finished this recording
     if pending then return M._resolve(answer(text) or text) end
     if not running then
-        steps, requests, running = {}, 0, true
+        requests, running = 0, true
         advised, failures = 0, 0
         if #messages == 0 then text = "(Now: " .. os.date("%A %d %B %Y, %H:%M") .. ")\n" .. text end
     end
-    reply = ""
-    request = text:gsub("^%(Now:.-%)\n", "")
+    steps, scrollTop = {}, nil
+    turns[#turns + 1] = {request = text:gsub("^%(Now:.-%)\n", ""), steps = steps, answer = ""}
+    if #turns > MAX_TURNS then table.remove(turns, 1) end
     inbox[#inbox + 1] = text
     drawPanel()
     updatePill()
@@ -1512,11 +1612,11 @@ end
 
 local function clear()
     closeBox(true)
-    quiet, reply = false, ""
+    quiet, scrollTop = false, nil
     session, gen = session + 1, gen + 1
     running, paused, toolBusy, pending, lastList, lastDraft = false, false, false, nil, nil, nil
     pointing, handsFree = false, false
-    messages, inbox, steps, request = {}, {}, {}, ""
+    messages, inbox, turns, steps = {}, {}, {}, {}
     for t in pairs(tasks) do if type(t) == "userdata" then pcall(t.terminate, t) end end
     silence()
     hideOutline()
@@ -1534,6 +1634,7 @@ function M.on()
     on = true
     log("session", "on")
     escTap:start()
+    scrollTap:start()
     drawPanel()
     updatePill()
 end
@@ -1546,6 +1647,7 @@ function M.off()
     clear()
     if recording then stt.discard() end
     escTap:stop()
+    scrollTap:stop()
     drawPanel()
     updatePill()
     toast.show({icon = "✈", title = "Pilot off"})
@@ -1621,6 +1723,7 @@ function M.init(cfg)
     stt, voiceMode, apiKey = cfg.stt, cfg.voice_mode, cfg.api_key
     synth = hs.speech.new()
     synth:setCallback(function(_, what) if what == "didFinish" then speakNext() end end)
+    scrollTap = hs.eventtap.new({hs.eventtap.event.types.scrollWheel}, onScroll)
     escTap = hs.eventtap.new({hs.eventtap.event.types.keyDown}, function(e)
         if e:getKeyCode() == hs.keycodes.map.escape and e:getProperty(hs.eventtap.event.properties.keyboardEventAutorepeat) == 0 then
             local now = hs.timer.secondsSinceEpoch()

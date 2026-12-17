@@ -71,4 +71,15 @@ local function encode() return "{}" end
 assert(p.transcript(talk, encode, 1000) == "USER: hi\nACTION: press {}\nFAILED: gone")
 assert(p.transcript(talk, encode, 30) == "(older part left out)\nACTION: press {}\nFAILED: gone")
 assert(p.isStuck("Mail didn't answer") and not p.isStuck("The user said no to: Send? Not done.") and not p.isStuck("Interrupted."))
+
+local function view(want, wantH, ...)
+    local top, h = p.historyView(...)
+    assert(top == want and h == wantH, top .. " " .. h)
+end
+view(300, 100, 400, 300, 200, true)        -- working: only the newest turn
+view(200, 200, 400, 300, 200, false)       -- your turn: as much as fits, newest at the bottom
+view(100, 200, 400, 100, 200, false)       -- a newest turn that doesn't fit: from its start
+view(0, 200, 400, 300, 200, true, -5)      -- scrolled: stays inside the history
+view(200, 200, 400, 300, 200, true, 999)
+view(0, 0, 0, 0, 200, false)
 print("pilot: ok")
