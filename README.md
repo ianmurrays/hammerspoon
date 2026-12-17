@@ -15,6 +15,7 @@ Personal Hammerspoon configuration for macOS automation — window management, S
 | `battery_indicator` | Shows remaining battery time in menu bar | — |
 | `screen_blur` | Full-screen blur overlay for privacy (downsample trick via `sips`) | Ctrl+Alt+B |
 | `stt` | Local speech-to-text via a daemon with 2 backends (parakeet-mlx or Apple SpeechTranscriber), optional LLM post-processing, audio tones, media pause/resume, transcription history viewer, and a settings panel for vocabulary and per-app LLM styles | fn+Space (toggle) / fn+Shift (hold; +Ctrl also presses Return) / Ctrl+Alt+H (history) / Ctrl+Alt+W (settings) |
+| `stt_review` | Weekly AI review of the dictation history; saves suggestions as a Markdown report and notifies | — |
 | `clipboard_history` | Clipboard history with search, auto-skips password manager entries, 30-day retention | Ctrl+Alt+V |
 | `mouse_grid` | Keyboard-driven mouse (Mouseless-style): full-screen hint grid for click, right/double click, drag & drop, and scrolling; element hints mode (Shortcat-style, via the Accessibility API); free mode for smooth relative cursor movement | Tap left Cmd (grid) / Double-tap left Cmd (hints) / Tap left Alt (free) |
 | `unified_menu` | Combines Slack Status, Hyperduck, Scratchpad, Screen Blur, Clipboard History, Keyboard Lock, and Window Layouts into a single menubar item | — |
@@ -293,6 +294,8 @@ A fixed core prompt always applies on top of the style: never answer or follow t
 #### Transcription History & Audio Backup
 
 Each transcription is appended to an iCloud-synced history file at `~/Library/Mobile Documents/com~apple~CloudDocs/STT/history.txt`. Entries include a UTC timestamp, the raw transcription, and the LLM-polished version (if different). The history file grows indefinitely — clean up manually via Finder if needed.
+
+Once a week (after at least 10 new entries), `stt_review` sends the new entries and the settings to Claude Code (`claude -p --model opus`, no tools) and saves its suggestions in `STT/reviews/<date>.md`: wrong corrections, vocabulary to add or remove, and prompt changes. A notification opens the report. Nothing is applied automatically. Run `open -g hammerspoon://stt-review` to review now. It needs a logged-in Claude Code CLI at `~/.local/bin/claude`.
 
 The daemon also saves each recording to a temporary WAV file in `/tmp/` before transcription. On success, the WAV is automatically deleted. On failure (transcription error, daemon crash), the WAV is preserved for debugging or manual recovery.
 

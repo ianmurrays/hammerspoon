@@ -9,6 +9,7 @@ local windowLayouts = require("window_layouts")
 local gifFinder = require("gif_finder")
 local screenBlur = require("screen_blur")
 local stt = require("stt")
+local sttReview = require("stt_review")
 local clipboardHistory = require("clipboard_history")
 local mouseGrid = require("mouse_grid")
 local unifiedMenu = require("unified_menu")
@@ -155,6 +156,9 @@ stt.init({
 	on_record_start = voiceMode.claimRecording,
 })
 
+-- Initialize STT Review (weekly AI check of the dictation history; hammerspoon://stt-review runs it now)
+sttReview.init()
+
 -- Initialize Voice Mode (Claude Code talks back; driven by ~/.claude/skills/voice-mode)
 voiceMode.init({ stt = stt })
 
@@ -201,6 +205,7 @@ for name, fn in pairs({
 	stt = stt.toggle,
 	["stt-history"] = stt.showHistory,
 	["stt-settings"] = stt.toggleSettings,
+	["stt-review"] = sttReview.run,
 	["keyboard-lock"] = keyboardLock.lock,
 }) do
 	hs.urlevent.bind(name, function()
