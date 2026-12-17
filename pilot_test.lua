@@ -29,4 +29,6 @@ assert(p.curlQuote('a"b\\n') == '"a\\"b\\\\n"')
 local schema = {properties = {n = {type = "integer"}, k = {type = "string", enum = {"a", "b"}}}}
 assert(p.badInput(schema, {n = 2, k = "a"}) == nil)
 for _, i in ipairs({{n = 1.5, k = "a"}, {n = 2, k = "c"}, {n = 2}, {n = "2", k = "a"}}) do assert(p.badInput(schema, i)) end
+schema = {properties = {ids = {type = "array", items = {type = "integer"}}}}
+assert(p.badInput(schema, {ids = {1, 2}}) == nil and p.badInput(schema, {ids = {1, "x"}}) and p.badInput(schema, {ids = 1}))
 print("pilot: ok")
