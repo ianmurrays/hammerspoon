@@ -56,4 +56,11 @@ assert(not m.checkSkill("../..", "d", "s") and not m.checkSkill("a", "", "s") an
 local log, n, newest = m.logSince("2026-01-01 10:00:00 heard: old\n2026-01-01 10:00:05 heard: new\n2026-01-01 10:00:06 haiku: 1s\n"
     .. "2026-01-01 10:00:07 ok: x\n", "2026-01-01 10:00:00")
 assert(n == 1 and newest == "2026-01-01 10:00:07" and not log:find("old") and not log:find("haiku"))
+
+assert(p.parseWhen("2028-02-29 15:00").day == 29)
+for _, w in ipairs({"2026-02-29 15:00", "2026-12-17 24:00", "2026-13-01 10:00", "3pm", ""}) do assert(not p.parseWhen(w), w) end
+
+-- The inbox comes grouped by account, not by date
+local mails, total = p.newestMail("2026-12-15T14:07:40\t1\ttrue\ta\told\n2026-12-17T10:13:20\t2\tfalse\tb\t\n2026-12-16T11:00:00\t3\ttrue\tc\tmid\n", 2)
+assert(total == 3 and #mails == 2 and mails[1] == "2 | b |  | 2026-12-17 10:13:20 | unread" and mails[2]:find("^3 | "))
 print("pilot: ok")

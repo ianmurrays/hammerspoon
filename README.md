@@ -271,7 +271,7 @@ An `api.anthropic.com` URL uses the Anthropic Messages format. Any other URL use
 
 Press Ctrl+Alt+P to turn Pilot on, then fn+Space (or hold fn+Shift) and say what you want, for example "go through my calendar for today, then start a T3 thread to prepare for the first meeting" or "reply to the last email from Anna and say Thursday works". It only listens while you record.
 
-- **What you see:** all screens glow blue at the edges while Pilot is using the Mac, so keep your hands off until the glow is gone. A panel at the top right lists each step. Apps open in front of you, and a control or text field gets a blue outline, and your cursor glides to it, before Pilot clicks or types. Mail, Calendar and T3 Code are driven by commands, not menus; Pilot then outlines the window it changed and moves the cursor there.
+- **What you see:** all screens glow blue at the edges while Pilot is using the Mac, so keep your hands off until the glow is gone. A panel at the top right lists each step. Apps open in front of you, and a control or text field gets a blue outline, and your cursor glides to it, before Pilot clicks or types. Mail, Calendar, Reminders and T3 Code are driven by commands, not menus; Pilot then outlines the window it changed and moves the cursor there.
 - **Stop:** press Esc twice, press Ctrl+Alt+P, or lock the screen. fn+Space interrupts, so you can correct it. Moving the mouse once the cursor rests on a control or field cancels that click or typing.
 - **Hands-free:** press Ctrl+Alt+Shift+P, with Pilot on or off, when you are alone. Pilot then listens again after every answer and question, until you press it again, say "stop Pilot", or say nothing for 5 minutes. Everything said near the microphone counts as yours, including "yes". Media stays paused while it listens. It can't hear you while it works, so interrupt with fn+Space. It is off again in the next session, and needs the Apple speech backend.
 - **Typing:** press Ctrl+Alt+T, with Pilot on or off, when you can't talk. Type what you want and press Return. Answers then show in the panel and nothing is spoken, until you talk again. Opening the box pauses Pilot; Esc closes it and Pilot carries on. If you click elsewhere, the box closes and keeps your text for next time. Typing turns hands-free off.
@@ -284,7 +284,7 @@ Press Ctrl+Alt+P to turn Pilot on, then fn+Space (or hold fn+Shift) and say what
 - **Privacy:** window text, the newest email senders and subjects, calendar events and T3 Code messages go to the Anthropic API when a request needs them. Your memory and skill list go with every request, and the weekly review sends the log. Password managers, System Settings and password fields are never read. Pilot reads terminals but doesn't click or type in them.
 - **Screen lock:** the Mac doesn't lock by itself while Pilot works on a request. It still can while Pilot is idle or waits for your confirmation.
 - **Log:** `~/Library/Logs/hammerspoon-pilot.log` has what Pilot heard, each action and its result, and every failure. Long results are cut, but it does hold pieces of emails and windows. At 1 MB it moves to `hammerspoon-pilot.log.1`, so at most about 2 MB is kept.
-- **Limits:** it reads windows through Accessibility and takes no screenshots, so it can't use apps that expose nothing there. Mail requests reach the inbox only. Calendar is read from its English accessibility text. It can't run together with voice mode.
+- **Limits:** it reads windows through Accessibility and takes no screenshots, so it can't use apps that expose nothing there. Mail requests reach the inbox only. New reminders go in the default list, and Pilot can't edit existing ones by command. Calendar is read from its English accessibility text. It can't run together with voice mode.
 
 It needs the `anthropic-api-key` Keychain entry and a small CLI:
 
@@ -293,7 +293,7 @@ cd ~/.hammerspoon/stt-daemon
 swiftc -O pilot_ax.swift -o pilot-ax
 ```
 
-The first use of Mail and Calendar asks for Automation permission. `luajit pilot_test.lua` checks the confirmation and memory rules.
+The first use of Mail, Calendar and Reminders asks for Automation permission. `luajit pilot_test.lua` checks the confirmation and memory rules.
 
 #### Voice Mode (Claude Code)
 
