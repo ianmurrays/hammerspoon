@@ -188,6 +188,32 @@ local function newestMail(out, count)
     return lines, #mails
 end
 
+-- "Re: SV:  Some  thing" -> "Some thing": what the messages of a thread share
+local function baseSubject(subject)
+    subject = subject:gsub("%s+", " "):match("^ ?(.-) ?$")
+    while true do
+        local rest = subject:match("^%a%a%a?: ?(.*)$")
+        if not rest then return subject end
+        subject = rest
+    end
+end
+
+-- Lines of id, Message-ID, sender and subject, as MAIL_FIND and MAIL_SELECTED print them
+local function parseMails(out)
+    local mails = {}
+    for id, header, sender, subject in out:gmatch("(%d+)\t([^\t\n]*)\t([^\t\n]*)\t([^\n]*)") do
+        mails[#mails + 1] = {id = id, header = header, sender = sender, subject = subject}
+    end
+    return mails
+end
+
+local function sameMails(a, b)
+    local ids = {}
+    for _, m in ipairs(a) do ids[m.id] = true end
+    for _, m in ipairs(b) do if not ids[m.id] then return false end end
+    return #a == #b
+end
+
 -- The conversation as text for the advisor: the newest blocks that fit in max bytes
 local function transcript(list, encode, max)
     local out, size = {}, 0
@@ -226,7 +252,7 @@ end
 M._pure = {isRisky = isRisky, urlNeedsConfirm = urlNeedsConfirm, answer = answer,
     takeSentences = takeSentences, curlQuote = curlQuote, badInput = badInput,
     parseWhen = parseWhen, newestMail = newestMail, transcript = transcript, isStuck = isStuck,
-    historyView = historyView}
+    historyView = historyView, baseSubject = baseSubject, parseMails = parseMails, sameMails = sameMails}
 
 -- ── Panel and outline ─────────────────────────────────────────────
 -- Same surface, dots, badges and key hints as the stt pill and the launcher panels.
@@ -998,46 +1024,137 @@ on run argv
 	end tell
 end run]]
 
--- Always by id: positions shift when mail arrives, and Mail's own selection picks other messages.
--- "list" prints id, sender and subject of each message; "move" archives them. "move" prints the ids
--- still in the inbox afterwards. Gmail archives to All Mail, the others to Archive.
-local MAIL_ARCHIVE = [[
+-- Prints id, Message-ID, sender and subject of each of these ids that is in the inbox
+local MAIL_FIND = [[
 on run argv
 	set out to ""
 	tell application "Mail"
-		activate
-		repeat with k from 2 to count of argv
+		repeat with k from 1 to count of argv
 			set found to (messages of inbox whose id is ((item k of argv) as integer))
 			if found is not {} then
 				set m to item 1 of found
-				if item 1 of argv is "list" then
-					set out to out & (id of m) & tab & (sender of m) & tab & (subject of m) & linefeed
-				else
-					set target to missing value
-					repeat with b in mailboxes of account of mailbox of m
-						if name of b is "All Mail" then
-							set target to contents of b
-							exit repeat
-						else if name of b is "Archive" then
-							set target to contents of b
-						end if
-					end repeat
-					if target is not missing value then move m to target
-				end if
+				set out to out & (id of m) & tab & (message id of m) & tab & (sender of m) & tab & (subject of m) & linefeed
 			end if
-		end repeat
-		if item 1 of argv is "list" then return out
-		repeat 10 times
-			set out to ""
-			repeat with k from 2 to count of argv
-				if (count of (messages of inbox whose id is ((item k of argv) as integer))) > 0 then set out to out & (item k of argv) & " "
-			end repeat
-			if out is "" then exit repeat
-			delay 0.5
 		end repeat
 	end tell
 	return out
 end run]]
+
+local MAIL_SHOW_INBOX = [[
+tell application "Mail"
+	activate
+	if (count of message viewers) is 0 then make new message viewer
+	set selected mailboxes of message viewer 1 to {inbox}
+end tell]]
+
+-- The same lines for what is selected in the list
+local MAIL_SELECTED = [[
+on run
+	set out to ""
+	tell application "Mail"
+		repeat with m in (get selected messages of message viewer 1)
+			set out to out & (id of m) & tab & (message id of m) & tab & (sender of m) & tab & (subject of m) & linefeed
+		end repeat
+	end tell
+	return out
+end run]]
+
+-- Prints which of these Message-IDs are in the inbox. A message that comes back gets a new id, but keeps this.
+local MAIL_STILL_THERE = [[
+on run argv
+	set out to ""
+	tell application "Mail"
+		repeat with k from 1 to count of argv
+			if (count of (messages of inbox whose message id is (item k of argv))) > 0 then set out to out & (item k of argv) & linefeed
+		end repeat
+	end tell
+	return out
+end run]]
+
+-- Archiving selects the thread's row in Mail's list and uses Mail's Archive command, like swiping it away.
+-- AppleScript can't do either: `move` to All Mail only changes Mail's local copy, so Gmail brings the message
+-- back, and setting `selected messages` selects other messages. Reading the selection back is reliable.
+
+-- The message list and its window, or nil
+local function mailRows()
+    local app = hs.application.get("com.apple.mail")
+    if not app then return nil end
+    local function find(e, depth)
+        if depth > 14 or e.AXRole == "AXWebArea" then return nil end
+        if e.AXIdentifier == "Mail.messageList" then return e end
+        for _, child in ipairs(e.AXChildren or {}) do
+            local hit = find(child, depth + 1)
+            if hit then return hit end
+        end
+    end
+    local win = app:focusedWindow()
+    local list = win and find(hs.axuielement.windowElement(win), 0)
+    return list, win, app
+end
+
+local function rowText(e, depth)
+    local text = e.AXDescription or e.AXValue
+    local out = {type(text) == "string" and text or ""}
+    if depth < 6 then for _, child in ipairs(e.AXChildren or {}) do out[#out + 1] = rowText(child, depth + 1) end end
+    return table.concat(out, " ")
+end
+
+-- Selects the row with this message. done(thread, row): every message Mail has selected then, or done(nil, why)
+local function selectThread(mail, alive, done)
+    local want, list, rows = baseSubject(mail.subject):sub(1, 40), nil, {}
+    if want == "" then return done(nil, "has no subject to find it by") end
+    local function try(i)
+        if not alive() then return done(nil, "interrupted") end
+        if not rows[i] then return done(nil, "not found in Mail's list") end
+        list:setAttributeValue("AXSelectedRows", {rows[i]})
+        after(0.5, function()
+            applescript(MAIL_SELECTED, {}, function(ok, out)
+                local thread = ok and parseMails(out) or {}
+                for _, m in ipairs(thread) do if m.id == mail.id then return done(thread, rows[i]) end end
+                try(i + 1)
+            end)
+        end)
+    end
+    -- Mail often doesn't answer accessibility right after a script, so look again for a while
+    local function look(tries)
+        if not alive() then return done(nil, "interrupted") end
+        list = mailRows()
+        -- ponytail: reads the first 300 rows on the main thread; use pilot-ax for a fuller inbox
+        for i, row in ipairs(list and list.AXRows or {}) do
+            if i > 300 then break end
+            if rowText(row, 0):gsub("%s+", " "):find(want, 1, true) then rows[#rows + 1] = row end
+        end
+        if #rows > 0 then return try(1) end
+        if tries == 0 then return done(nil, list and "not found in Mail's list" or "Mail's message list isn't in front") end
+        after(0.4, function() look(tries - 1) end)
+    end
+    look(5)
+end
+
+-- done(true), or done(false, why). Archives only when the selection is exactly the thread the user approved
+local function archiveThread(thread, alive, done)
+    selectThread(thread[1], alive, function(_, row)
+        if type(row) == "string" then return done(false, row) end
+        local f = row.AXFrame
+        if f then showPlace({x = f.x, y = f.y, w = f.w, h = f.h}, true) end
+        local function check(tries)
+            applescript(MAIL_SELECTED, {}, function(ok, out)
+                if not alive() then return done(false, "interrupted") end
+                if not ok or not sameMails(parseMails(out), thread) then return done(false, "the thread or the selection changed") end
+                local list, _, app = mailRows()
+                -- Starts over with the selection, so that is always checked right before archiving
+                if not list and tries > 0 then return after(0.4, function() check(tries - 1) end) end
+                if not list then return done(false, "another Mail window came to the front") end
+                local item = app:findMenuItem({"Message", "Archive"}) -- ponytail: Mail in English only
+                if not item or not item.enabled or not app:selectMenuItem({"Message", "Archive"}) then
+                    return done(false, "Mail's Archive command isn't available")
+                end
+                after(1, function() done(true) end)
+            end)
+        end
+        after(0.9, function() check(5) end)
+    end)
+end
 
 -- Prints the name of the list. One `make` with everything in it, because setting the date afterwards took
 -- 9 s, and no `show`, because Reminders never answers it. The day is set to 1 first, or a month without
@@ -1222,32 +1339,71 @@ tool("mail_open", "Open a message, or a reply to it, in its own window. After a 
         end)
     end)
 
-tool("mail_archive", "Archive up to 20 inbox messages. It shows the user the list and asks first. Find the ids with mail_list.",
+tool("mail_archive", "Archive up to 20 inbox messages, each with its whole thread. It shows the user the threads and asks first. Find the ids with mail_list; one id per thread is enough.",
     {message_ids = {type = "array", items = {type = "integer"}, description = "Ids from mail_list, only the messages the user means"}},
     function(input, alive, done)
         if #input.message_ids == 0 or #input.message_ids > 20 then return done(false, "Give 1 to 20 ids.") end
-        applescript(MAIL_ARCHIVE, {"list", table.unpack(input.message_ids)}, function(ok, out, err)
-            if not ok then return done(false, "Mail didn't answer: " .. err) end
+        local threads, problems = {}, {}
+        local function name(thread)
+            local text = (thread[1].sender:gsub("%s*<.->%s*$", ""):gsub('"', "")) .. ": " .. thread[1].subject
+            local cut = utf8.len(text) and utf8.offset(text, 49)
+            return (cut and cut <= #text and text:sub(1, cut - 1) .. "…" or text) .. (#thread > 1 and " (" .. #thread .. " emails)" or "")
+        end
+        local function plural(n, what) return n .. " " .. what .. (n == 1 and "" or "s") end
+        local function finish(archived)
+            done(#problems == 0, "Archived " .. plural(archived, "thread") .. "."
+                .. (#problems > 0 and " Not archived:\n" .. table.concat(problems, "\n") or ""))
+        end
+        local function check()
+            local headers = {}
+            for _, t in ipairs(threads) do if t.used then for _, m in ipairs(t) do headers[#headers + 1] = m.header end end end
+            if #headers == 0 then return finish(0) end
+            applescript(MAIL_STILL_THERE, headers, function(ok, left, why)
+                if not ok then return done(false, "Used Archive, but Mail didn't confirm it: " .. why) end
+                local archived = 0
+                for _, t in ipairs(threads) do
+                    local back = 0
+                    for _, m in ipairs(t) do if left:find(m.header, 1, true) then back = back + 1 end end
+                    if t.used and back == 0 then archived = archived + 1
+                    elseif t.used then problems[#problems + 1] = name(t) .. ": " .. plural(back, "email") .. " still in the inbox" end
+                end
+                finish(archived)
+            end)
+        end
+        local function archive(i)
+            local t = threads[i]
+            if not t then return after(4, check) end -- a message the server kept is back by then
+            archiveThread(t, alive, function(ok, why)
+                if ok then t.used = true else problems[#problems + 1] = name(t) .. ": " .. why end
+                archive(i + 1)
+            end)
+        end
+        local function ask()
             if not alive() then return done(false, "Interrupted. Nothing was archived.") end
-            local args, lines = {"move"}, {}
-            for id, sender, subject in out:gmatch("(%d+)\t([^\t\n]*)\t([^\n]*)") do
-                args[#args + 1] = id
-                local text = (sender:gsub("%s*<.->%s*$", ""):gsub('"', "")) .. ": " .. subject
-                local cut = utf8.len(text) and utf8.offset(text, 49)
-                lines[#lines + 1] = cut and cut <= #text and text:sub(1, cut - 1) .. "…" or text
-            end
-            local n = #lines
-            if n == 0 then return done(false, "None of those messages are in the inbox any more.") end
-            local what = n == 1 and "1 email" or n .. " emails"
-            confirm("Archive " .. what .. "?", table.concat(lines, "\n"), function()
-                if not alive() then return done(false, "Interrupted. Nothing was archived.") end
-                applescript(MAIL_ARCHIVE, args, function(moved, left, why)
-                    if not moved then return done(false, "Mail stopped halfway, so some may be archived: " .. why) end
-                    if left:match("%d") then return done(false, "These are still in the inbox: " .. left .. "The rest of the " .. what .. " is archived.") end
-                    showApp("com.apple.mail")
-                    done(true, "Archived " .. what .. ".")
-                end)
-            end, function(why) done(false, why) end)
+            if #threads == 0 then return done(false, "Nothing was archived. " .. table.concat(problems, "\n")) end
+            local lines, emails = {}, 0
+            for i, t in ipairs(threads) do lines[i] = name(t); emails = emails + #t end
+            local question = emails == #threads and plural(emails, "email") or plural(#threads, "thread") .. " with " .. emails .. " emails"
+            if #problems > 0 then lines[#lines + 1] = "\nNot included:\n" .. table.concat(problems, "\n") end
+            confirm("Archive " .. question .. "?", table.concat(lines, "\n"), function() archive(1) end, function(why) done(false, why) end)
+        end
+        applescript(MAIL_SHOW_INBOX, {}, function(shown, _, why)
+            if not shown then return done(false, "Mail didn't answer: " .. why) end
+            applescript(MAIL_FIND, input.message_ids, function(ok, out, err)
+                if not ok then return done(false, "Mail didn't answer: " .. err) end
+                local mails = parseMails(out)
+                if #mails == 0 then return done(false, "None of those messages are in the inbox any more.") end
+                local function collect(i)
+                    local mail = mails[i]
+                    if not mail then return ask() end
+                    for _, t in ipairs(threads) do for _, m in ipairs(t) do if m.id == mail.id then return collect(i + 1) end end end
+                    selectThread(mail, alive, function(thread, problem)
+                        if thread then threads[#threads + 1] = thread else problems[#problems + 1] = name({mail}) .. ": " .. problem end
+                        collect(i + 1)
+                    end)
+                end
+                collect(1)
+            end)
         end)
     end)
 

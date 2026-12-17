@@ -82,4 +82,9 @@ view(100, 200, 400, 100, 200, false)       -- a newest turn that doesn't fit: fr
 view(0, 200, 400, 300, 200, true, -5)      -- scrolled: stays inside the history
 view(200, 200, 400, 300, 200, true, 999)
 view(0, 0, 0, 0, 200, false)
+
+assert(p.baseSubject(" Re: SV:  Nyt   pas ") == "Nyt pas" and p.baseSubject("Kære kunde: hej") == "Kære kunde: hej" and p.baseSubject("") == "")
+local a = p.parseMails("12\t<x@y>\tA <a@b>\tRe: hi\n13\tz\tB\t\n")
+assert(#a == 2 and a[1].id == "12" and a[1].header == "<x@y>" and a[1].subject == "Re: hi" and a[2].subject == "")
+assert(p.sameMails(a, {a[2], a[1]}) and not p.sameMails(a, {a[1]}) and not p.sameMails({a[1]}, a))
 print("pilot: ok")

@@ -285,7 +285,7 @@ Press Ctrl+Alt+P to turn Pilot on, then fn+Space (or hold fn+Shift) and say what
 - **Privacy:** window text, the newest email senders and subjects, calendar events and T3 Code messages go to the Anthropic API when a request needs them. Your memory and skill list go with every request, and the weekly review sends the log. Password managers, System Settings and password fields are never read. Pilot reads terminals but doesn't click or type in them.
 - **Screen lock:** the Mac doesn't lock by itself while Pilot works on a request. It still can while Pilot is idle or waits for your confirmation.
 - **Log:** `~/Library/Logs/hammerspoon-pilot.log` has what Pilot heard, each action and its result, and every failure. Long results are cut, but it does hold pieces of emails and windows. At 1 MB it moves to `hammerspoon-pilot.log.1`, so at most about 2 MB is kept.
-- **Limits:** it reads windows through Accessibility and takes no screenshots, so it can't use apps that expose nothing there. Mail requests reach the inbox only. New reminders go in the default list, and Pilot can't edit existing ones by command. Calendar is read from its English accessibility text. It can't run together with voice mode.
+- **Limits:** it reads windows through Accessibility and takes no screenshots, so it can't use apps that expose nothing there. Mail requests reach the inbox only. Archiving takes the whole thread: Pilot selects it in Mail's list and uses Mail's Archive command. That needs Mail in English. New reminders go in the default list, and Pilot can't edit existing ones by command. Calendar is read from its English accessibility text. It can't run together with voice mode.
 
 It needs the `anthropic-api-key` Keychain entry and a small CLI:
 
