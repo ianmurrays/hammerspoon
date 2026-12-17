@@ -276,7 +276,11 @@ Press Ctrl+Alt+P to turn Pilot on, then fn+Space (or hold fn+Shift) and say what
 - **Hands-free:** press Ctrl+Alt+Shift+P, with Pilot on or off, when you are alone. Pilot then listens again after every answer and question, until you press it again, say "stop Pilot", or say nothing for 5 minutes. Everything said near the microphone counts as yours, including "yes". Media stays paused while it listens. It can't hear you while it works, so interrupt with fn+Space. It is off again in the next session, and needs the Apple speech backend.
 - **Confirmation:** say "yes" (with fn+Space) or click Confirm. Pilot asks before it presses a control that has no name or is labelled like Send, Delete or Buy, presses Return, archives emails (it shows the list), starts or messages a T3 Code thread, or opens an address with a query or a long path. The labels are a word list in `pilot.lua`, so an unusual label can get through.
 - **Models:** Haiku runs the session. Opus gets the text of an email or window for summaries and drafts, and has no tools. Drafts follow `~/.claude/skills/write-as-me/SKILL.md` when it exists.
-- **Privacy:** window text, the newest email senders and subjects, calendar events and T3 Code messages go to the Anthropic API when a request needs them. Password managers, System Settings and password fields are never read. Pilot reads terminals but doesn't click or type in them.
+- **Memory:** say "remember that…", "that's wrong, it's…" or "forget…". Pilot reads the line back and saves it only after your "yes". It holds 2,200 characters, because it is sent with every request.
+- **Skills:** after doing something, say "save that as a skill called morning check", and later "do my morning check". Pilot also picks a skill by itself when its description fits. A skill is only text: it adds no abilities and skips no confirmation.
+- **Weekly review:** after 7 days and at least 10 requests, Opus reads the log and suggests memories and skills. Say "go through your suggestions" and answer yes or no to each. Commands Pilot turned out to be missing go in `ideas.md`. With Pilot off, `open -g hammerspoon://pilot-review` runs it now.
+- **Files:** all of this is in iCloud Drive, in `Pilot`: `SOUL.md` (how Pilot talks; only you change it), `MEMORY.md`, `skills/<name>/SKILL.md` (the version before the last change is `SKILL.previous.md`), `suggestions.json` and `ideas.md`. Edit them in any text editor; a new session reads them again.
+- **Privacy:** window text, the newest email senders and subjects, calendar events and T3 Code messages go to the Anthropic API when a request needs them. Your memory and skill list go with every request, and the weekly review sends the log. Password managers, System Settings and password fields are never read. Pilot reads terminals but doesn't click or type in them.
 - **Screen lock:** the Mac doesn't lock by itself while Pilot works on a request. It still can while Pilot is idle or waits for your confirmation.
 - **Log:** `~/Library/Logs/hammerspoon-pilot.log` has what Pilot heard, each action and its result, and every failure. Long results are cut, but it does hold pieces of emails and windows. At 1 MB it moves to `hammerspoon-pilot.log.1`, so at most about 2 MB is kept.
 - **Limits:** it reads windows through Accessibility and takes no screenshots, so it can't use apps that expose nothing there. Mail requests reach the inbox only. Calendar is read from its English accessibility text. It can't run together with voice mode.
@@ -288,7 +292,7 @@ cd ~/.hammerspoon/stt-daemon
 swiftc -O pilot_ax.swift -o pilot-ax
 ```
 
-The first use of Mail and Calendar asks for Automation permission. `luajit pilot_test.lua` checks the confirmation rules.
+The first use of Mail and Calendar asks for Automation permission. `luajit pilot_test.lua` checks the confirmation and memory rules.
 
 #### Voice Mode (Claude Code)
 

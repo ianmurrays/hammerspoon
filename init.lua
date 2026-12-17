@@ -212,6 +212,7 @@ for name, fn in pairs({
 	["stt-history"] = stt.showHistory,
 	["stt-settings"] = stt.toggleSettings,
 	["stt-review"] = sttReview.run,
+	["pilot-review"] = pilot.review,
 	["keyboard-lock"] = keyboardLock.lock,
 }) do
 	hs.urlevent.bind(name, function()

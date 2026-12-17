@@ -31,4 +31,29 @@ assert(p.badInput(schema, {n = 2, k = "a"}) == nil)
 for _, i in ipairs({{n = 1.5, k = "a"}, {n = 2, k = "c"}, {n = 2}, {n = "2", k = "a"}}) do assert(p.badInput(schema, i)) end
 schema = {properties = {ids = {type = "array", items = {type = "integer"}}}}
 assert(p.badInput(schema, {ids = {1, 2}}) == nil and p.badInput(schema, {ids = {1, "x"}}) and p.badInput(schema, {ids = 1}))
+
+local m = require("pilot_memory")._pure
+local two = m.changeMemory("- a fact\n", "Simon means\nSimon Arndt", "")
+assert(two == "- a fact\n- Simon means Simon Arndt\n", two)
+assert(m.changeMemory("", "- zebra puzzle", "") == "- zebra puzzle\n")
+assert(m.changeMemory(two, "a better fact", "a fact") == "- a better fact\n- Simon means Simon Arndt\n")
+assert(m.changeMemory(two, "", "- a fact") == "- Simon means Simon Arndt\n")
+assert(not m.changeMemory(two, "a fact", ""), "duplicate")
+assert(not m.changeMemory(two, "x", "a fac"), "replaces must match exactly")
+assert(not m.changeMemory(two, "", "") and not m.changeMemory("", ("x"):rep(201), ""))
+assert(m.changeMemory("", ("ø"):rep(200), ""), "the limit is in characters, not bytes")
+local full = ("- " .. ("x"):rep(97) .. "\n"):rep(22)
+assert(not m.changeMemory(full, "one more", "") and m.changeMemory(full .. "- y\n", "", "y"))
+-- What you approve is all there is: nothing you can't see on the card
+assert(m.changeMemory("", "hi\226\128\139 \226\128\174you\243\160\129\129\1", "") == "- hi you\n")
+
+local skill = assert(m.checkSkill("../Morning Check", "It's the morning: check", "1. Calendar\n2. Mail"))
+assert(skill.name == "morning-check", skill.name)
+local d, steps = m.parseSkill(m.skillFile(skill))
+assert(d == skill.description and steps == skill.steps)
+assert(not m.checkSkill("../..", "d", "s") and not m.checkSkill("a", "", "s") and not m.checkSkill("a", "d", ("l\n"):rep(12)))
+
+local log, n, newest = m.logSince("2026-01-01 10:00:00 heard: old\n2026-01-01 10:00:05 heard: new\n2026-01-01 10:00:06 haiku: 1s\n"
+    .. "2026-01-01 10:00:07 ok: x\n", "2026-01-01 10:00:00")
+assert(n == 1 and newest == "2026-01-01 10:00:07" and not log:find("old") and not log:find("haiku"))
 print("pilot: ok")
