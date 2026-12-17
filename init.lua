@@ -20,6 +20,7 @@ local stallLog = require("stall_log")
 local voiceMode = require("voice_mode")
 local notify = require("notify")
 local ntfy = require("ntfy")
+local pilot = require("pilot")
 
 -- Read Slack token from macOS Keychain
 -- One-time setup: security add-generic-password -a "$USER" -s "slack-status-token" -w "xoxp-your-token-here"
@@ -152,8 +153,10 @@ stt.init({
 	llm_model = anthropicApiKey and "claude-haiku-5-5",
 	backend = "apple",
 	locales = { "en-US", "es-CL" },
-	-- In voice mode, recordings go to Claude Code instead of the frontmost app
-	on_record_start = voiceMode.claimRecording,
+	-- While Pilot or voice mode is on, recordings go there instead of the frontmost app
+	on_record_start = function()
+		return pilot.claimRecording() or voiceMode.claimRecording()
+	end,
 })
 
 -- Initialize STT Review (weekly AI check of the dictation history; hammerspoon://stt-review runs it now)
@@ -161,6 +164,9 @@ sttReview.init()
 
 -- Initialize Voice Mode (Claude Code talks back; driven by ~/.claude/skills/voice-mode)
 voiceMode.init({ stt = stt })
+
+-- Initialize Pilot (Ctrl+Alt+P: control the Mac by voice; uses the anthropic-api-key from above)
+pilot.init({ stt = stt, voice_mode = voiceMode, api_key = anthropicApiKey })
 
 -- Initialize Notify (sticky notifications from Claude Code: hammerspoon://notify)
 notify.init()

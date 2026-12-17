@@ -23,6 +23,7 @@ Personal Hammerspoon configuration for macOS automation — window management, S
 | `whatcable` | Menubar view of USB-C/Thunderbolt port data (link speed, cable capabilities, charging, displays, connected device tree, cable trust warnings) via the [whatcable](https://github.com/darrylmorley/whatcable) CLI; refreshes on USB/power/display changes | — |
 | `keyboard_lock` | Locks the keyboard so you can clean it: a full-screen overlay plus an event tap that swallows keys, modifiers and media keys; a hold of Esc or the mouse button for 3 seconds unlocks | Ctrl+Alt+K |
 | `voice_mode` | Voice conversations with Claude Code: reads Claude's replies aloud with the default system voice and sends your push-to-talk dictation to the Claude Code session (straight into its iTerm or Orca terminal without moving focus, otherwise to its window). Pressing fn+Space while it talks stops the speech, and cancels Claude's turn if it is still working. Turned on and off by the `voice-mode` Claude Code skill | fn+Space / fn+Shift (while on) |
+| `pilot` | Control the Mac by voice: Claude Haiku picks the actions, Claude Opus writes the summaries and replies. Every step shows in a panel, and controls are outlined before they are clicked | Ctrl+Alt+P |
 | `notify` | Sticky notifications from Claude Code: a row in a panel that hangs from the top center of every screen in the stt pill style (around the notch on a MacBook) and stays until clicked. Clicking it goes back to the session's iTerm tab or Orca terminal; × dismisses it. Later notifications from the same session update its row, and submitting a prompt in that session dismisses it. Sent by `~/.claude/hooks/notify.py` when Claude needs a permission or input, or ends a turn of 30 s or more, and by the `notify` Claude Code skill. Nothing shows while you're looking at that iTerm session or Orca terminal | — |
 | `ntfy` | Shows messages from your [ntfy.sh](https://ntfy.sh) topics as macOS notifications. Clicking one opens its link, if it has one. Urgent (priority 5) messages play a sound. Topics are read from the Keychain, so they never end up in this repo; the module stays off without them | — |
 | `stall_log` | Writes keyboard delay data to `~/Library/Logs/hammerspoon-stall.log`: each time the Hammerspoon main thread blocks for more than 0.5 s (with the last 1000 characters of the console), and each key event that arrives more than 150 ms late | — |
@@ -265,6 +266,27 @@ stt.init({
 ```
 
 An `api.anthropic.com` URL uses the Anthropic Messages format. Any other URL uses the OpenAI-compatible chat completions format, so other providers (OpenRouter, Groq, Together, etc.) work by changing `llm_api_url`, `llm_model`, and `llm_api_key`.
+
+#### Pilot (voice control of the Mac)
+
+Press Ctrl+Alt+P to turn Pilot on, then fn+Space (or hold fn+Shift) and say what you want, for example "go through my calendar for today, then start a T3 thread to prepare for the first meeting" or "reply to the last email from Anna and say Thursday works". It never listens by itself.
+
+- **What you see:** a panel at the top right lists each step. Apps open in front of you, and a control gets a blue outline before it is clicked.
+- **Stop:** press Esc twice, press Ctrl+Alt+P, or lock the screen. fn+Space interrupts, so you can correct it. Moving the mouse while a control is outlined cancels that click.
+- **Confirmation:** say "yes" (with fn+Space) or click Confirm. Pilot asks before it presses a control that has no name or is labelled like Send, Delete or Buy, presses Return, starts or messages a T3 Code thread, or opens an address with a query or a long path. The labels are a word list in `pilot.lua`, so an unusual label can get through.
+- **Models:** Haiku runs the session. Opus gets the text of an email or window for summaries and drafts, and has no tools. Drafts follow `~/.claude/skills/write-as-me/SKILL.md` when it exists.
+- **Privacy:** window text, the newest email senders and subjects, calendar events and T3 Code messages go to the Anthropic API when a request needs them. Password managers, System Settings and password fields are never read. Pilot reads terminals but doesn't click or type in them.
+- **Screen lock:** the Mac doesn't lock by itself while Pilot works on a request. It still can while Pilot is idle or waits for your confirmation.
+- **Limits:** it reads windows through Accessibility and takes no screenshots, so it can't use apps that expose nothing there. Mail requests reach the newest 50 inbox messages. Calendar is read from its English accessibility text. It can't run together with voice mode.
+
+It needs the `anthropic-api-key` Keychain entry and a small CLI:
+
+```bash
+cd ~/.hammerspoon/stt-daemon
+swiftc -O pilot_ax.swift -o pilot-ax
+```
+
+The first use of Mail and Calendar asks for Automation permission. `luajit pilot_test.lua` checks the confirmation rules.
 
 #### Voice Mode (Claude Code)
 

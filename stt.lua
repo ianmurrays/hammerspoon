@@ -1309,6 +1309,15 @@ function M.listen()
     return true
 end
 
+-- Drop the recording in progress, if any: nothing is pasted or delivered
+function M.discard()
+    if state == "idle" then return end
+    resumeMedia()
+    hideOverlay()
+    cleanup()
+    resetIdleTimer()
+end
+
 -- Pill state to keep on screen while idle ("voice-idle", "voice-thinking", "voice-speaking"),
 -- or nil for none. A recording or its "Pasted" pill takes over until it ends.
 function M.setIdlePill(pillState)
