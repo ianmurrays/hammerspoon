@@ -1,5 +1,6 @@
 // Prints the visible text of the frontmost window, so the stt polish can spell the words on screen.
 // Usage: window-context [pid]   (default: the frontmost app)
+//        window-context --warm  loads the OCR model, which can take 30 s the first time, and exits
 // Reads the accessibility tree. When that has almost no text (Chrome hides web pages from it),
 // takes a screenshot of the window and reads it with on-device OCR; the image is never saved.
 // A separate process, because walking the tree in Lua would block Hammerspoon's main thread.
@@ -48,6 +49,24 @@ func axItems(_ window: AXUIElement, _ bounds: CGRect) -> [Item] {
     return items
 }
 
+func recognize(_ image: CGImage) throws -> [VNRecognizedTextObservation] {
+    let request = VNRecognizeTextRequest()
+    request.usesLanguageCorrection = false  // it would "correct" the identifiers we want
+    try VNImageRequestHandler(cgImage: image).perform([request])
+    return request.results ?? []
+}
+
+// The recognizer only loads when there is text to read, so draw some
+func warmUp() {
+    let image = NSImage(size: NSSize(width: 600, height: 100), flipped: false) { rect in
+        NSColor.white.setFill()
+        rect.fill()
+        "Warm up the text recognizer".draw(at: NSPoint(x: 20, y: 30), withAttributes: [.font: NSFont.systemFont(ofSize: 32)])
+        return true
+    }
+    if let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) { _ = try? recognize(cg) }
+}
+
 func ocrItems(_ pid: pid_t, _ bounds: CGRect) async throws -> [Item] {
     let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
     let windows = content.windows.filter { $0.owningApplication?.processID == pid && $0.windowLayer == 0 }
@@ -58,10 +77,7 @@ func ocrItems(_ pid: pid_t, _ bounds: CGRect) async throws -> [Item] {
     config.showsCursor = false
     let image = try await SCScreenshotManager.captureImage(
         contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: config)
-    let request = VNRecognizeTextRequest()
-    request.usesLanguageCorrection = false  // it would "correct" the identifiers we want
-    try VNImageRequestHandler(cgImage: image).perform([request])
-    return (request.results ?? []).compactMap { r in
+    return try recognize(image).compactMap { r in
         guard let text = r.topCandidates(1).first?.string else { return nil }
         let b = r.boundingBox  // 0...1, origin at the bottom left
         return Item(text: text, frame: CGRect(x: bounds.minX + b.minX * bounds.width,
@@ -73,6 +89,10 @@ func ocrItems(_ pid: pid_t, _ bounds: CGRect) async throws -> [Item] {
 func length(_ items: [Item]) -> Int { items.reduce(0) { $0 + $1.text.count } }
 
 _ = NSApplication.shared  // ScreenCaptureKit needs a window server connection
+if CommandLine.arguments.contains("--warm") {
+    warmUp()
+    exit(0)
+}
 let arg = CommandLine.arguments.dropFirst().first.flatMap { pid_t($0) }
 guard let app = arg.flatMap({ NSRunningApplication(processIdentifier: $0) }) ?? NSWorkspace.shared.frontmostApplication
 else { exit(1) }
@@ -106,6 +126,8 @@ let text = items.map(\.text).joined(separator: " ")
     }
     .replacing(#/[ \t]{2,}/#, with: " ")
     .replacing(#/\s*\n\s*/#, with: "\n")
-FileHandle.standardError.write(Data("\(source), \(text.count) chars\n".utf8))
 // The newest text is at the end, in chats and terminals
-print(text.suffix(maxChars))
+let tail = text.suffix(maxChars)
+// stt.lua shows this in the pill
+FileHandle.standardError.write(Data("\(source), \(tail.count) chars\n".utf8))
+print(tail)

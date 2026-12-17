@@ -130,7 +130,7 @@ local historyVisible = false
 local settings = {vocabulary = {}, style = DEFAULT_STYLE, apps = {}}
 local sessionApp = nil         -- bundle ID of the frontmost app when the recording started
 local screenText = nil         -- text of that app's window (window-context CLI), nil until it arrives
-local contextTask = nil
+local contextLabel = nil       -- pill badge for screenText: "4.0k chars", with 📷 when read by OCR
 local settingsWebview = nil
 local settingsHotkey = nil
 local settingsVisible = false
@@ -506,21 +506,40 @@ end
 
 -- ── LLM post-processing ─────────────────────────────────────────
 
+-- Runs the window-context CLI. Does nothing when it is not built.
+local contextTasks = {} -- running tasks, referenced so that they are not garbage-collected
+local function runContextCLI(arg, callback)
+    local task
+    task = hs.task.new(config.daemon_dir .. "/window-context", function(...)
+        contextTasks[task] = nil
+        if callback then callback(...) end
+    end, {arg})
+    if task and task:start() then
+        contextTasks[task] = true
+    else
+        print("stt: can't run window-context, see README.md to build it")
+    end
+end
+
+-- A run from an older recording is left to finish, and its result ignored: when the OCR model
+-- is still loading, killing the run would start the load from zero again.
 -- Reads the window's text for this recording. The first live polish may run without it.
 readWindowContext = function(app)
-    screenText = nil
-    if contextTask then contextTask:terminate(); contextTask = nil end
+    screenText, contextLabel = nil, nil
     if not (config.window_context and app and config.llm_api_key and #config.llm_api_key > 0) then return end
     local gen = generation
-    local task
-    task = hs.task.new(config.daemon_dir .. "/window-context", function(code, out, err)
-        if contextTask == task then contextTask = nil end
+    runContextCLI(tostring(app:pid()), function(code, out, err)
         if generation ~= gen then return end
         print("stt: window context: " .. (code == 0 and err ~= "" and err:gsub("%s+$", "") or "none"))
-        if code == 0 and out:find("%S") then screenText = out end
-    end, {tostring(app:pid())})
-    -- nil when the CLI is not built: polish without context
-    if task and task:start() then contextTask = task end
+        if code == 0 and out:find("%S") then
+            screenText = out
+            local source, n = err:match("(%a+), (%d+) chars")
+            n = tonumber(n) or #out
+            contextLabel = (source == "ocr" and "📷 " or "")
+                .. (n < 1000 and tostring(n) or string.format("%.1fk", n / 1000)) .. " chars"
+            if state == "recording" then renderPill() end
+        end
+    end)
 end
 
 -- Sends rawText to the LLM; callback(content) gets the cleaned text, or nil on any failure
@@ -660,6 +679,7 @@ cleanup = function()
     -- A recording that ends without a transcript tells its destination it was discarded
     if deliver then local d = deliver; deliver = nil; d(nil) end
     submitAfterPaste = false
+    contextLabel = nil
     if autoStop then autoStop.timer:stop(); autoStop = nil end
     if sock then pcall(function() sock:disconnect() end); sock = nil end
     if connectTimer then connectTimer:stop(); connectTimer = nil end
@@ -930,6 +950,7 @@ renderPill = function()
         end
         local app = config.llm_api_key and activeAppStyle()
         if app then add(badgePart(app.name)) end
+        if contextLabel then add(badgePart(contextLabel)) end
         if submitAfterPaste then add(badgePart("↵")) end
         if pill.live then
             add(textPart(styled(pill.live, 13, WHITE, false, true), 420, true))
@@ -1299,6 +1320,16 @@ end
 function M.init(cfg)
     cfg = cfg or {}
     for k, v in pairs(cfg) do config[k] = v end
+
+    -- Load the OCR model now, so that the first screenshot does not wait for it
+    if config.window_context then
+        local started = hs.timer.secondsSinceEpoch()
+        print("stt: loading the OCR model")
+        runContextCLI("--warm", function(code)
+            print(string.format("stt: OCR model %s after %.1fs", code == 0 and "loaded" or "failed to load",
+                hs.timer.secondsSinceEpoch() - started))
+        end)
+    end
 
     -- Pre-load notification tones
     if config.play_tones then
