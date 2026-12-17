@@ -1244,8 +1244,11 @@ function M.init(cfg)
 
     -- Pre-load notification tones
     if config.play_tones then
-        tones.start = hs.sound.getByName("Tink")
-        tones.stop  = hs.sound.getByName("Pop")
+        -- The sounds of the system dictation, from a private framework: if a macOS update moves
+        -- them, fall back to the old ones
+        local dir = "/System/Library/PrivateFrameworks/AssistantServices.framework/Versions/A/Resources/"
+        tones.start = hs.sound.getByFile(dir .. "dt-begin.caf") or hs.sound.getByName("Tink")
+        tones.stop  = hs.sound.getByFile(dir .. "dt-confirm.caf") or hs.sound.getByName("Pop")
         tones.done  = hs.sound.getByName("Glass")
         for _, snd in pairs(tones) do
             if snd then snd:volume(0.5) end
