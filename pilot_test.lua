@@ -16,6 +16,7 @@ assert(p.urlNeedsConfirm("https://www.google.com@evil.com/") == true)
 for _, u in ipairs({"file:///etc/passwd", "javascript:alert(1)", "Mail"}) do assert(p.urlNeedsConfirm(u) == nil, u) end
 
 assert(p.answer("Yes.") == "yes" and p.answer("Send it!") == "yes" and p.answer(" No, ") == "no")
+assert(p.answer("Stop Pilot.") == "off" and p.answer("stop") == "no")
 assert(p.answer("yes but make it shorter") == nil and p.answer("") == nil)
 
 local s, rest = p.takeSentences("One. Two is 3.5 long! Thr")

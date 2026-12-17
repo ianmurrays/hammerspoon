@@ -1270,7 +1270,8 @@ M.toggle = toggleRecording
 -- Start a recording that sends itself once no new words arrive for auto_stop_seconds
 -- (counting down on the pill), or is discarded if no words come in auto_stop_no_speech.
 -- Needs the live words of the apple backend. Returns false when it can't start.
-function M.listen()
+-- noSpeech: seconds to wait for the first words, in place of auto_stop_no_speech
+function M.listen(noSpeech)
     if state ~= "idle" or config.backend ~= "apple" then return false end
     connectAndStart()
     local a = {heard = false, text = nil}
@@ -1281,7 +1282,7 @@ function M.listen()
         if state == "starting" then a.started, a.lastChange = now, now; return end
         if state ~= "recording" or autoStop ~= a then a.timer:stop(); return end
         if not a.heard then
-            if now - a.started > config.auto_stop_no_speech then
+            if now - a.started > (noSpeech or config.auto_stop_no_speech) then
                 print("stt: listen: no speech, discarding")
                 resumeMedia()
                 hideOverlay()

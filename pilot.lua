@@ -7,6 +7,8 @@
 --
 -- Ctrl+Alt+P starts and stops a session. Esc twice or a screen lock stops it at once. It only listens
 -- while you hold or toggle stt (fn+Space, fn+Shift), which also interrupts it.
+-- Ctrl+Alt+Shift+P switches hands-free listening, for when you are alone: it then listens again after
+-- every answer. Only this key turns it on, and it ends with the session.
 -- Opus reads mail and windows but has no tools. Haiku has the tools and never gets that text back.
 
 local M = {}
@@ -20,7 +22,9 @@ local HOME = os.getenv("HOME")
 local T3_DB = HOME .. "/.t3/userdata/statev2.sqlite"
 local STYLE_FILE = HOME .. "/.claude/skills/write-as-me/SKILL.md"
 local MAX_REQUESTS = 30   -- per thing you ask for
-local OUTLINE_TIME = 0.7  -- s a control stays outlined before the click
+local QUIET_LIMIT = 300   -- s hands-free keeps listening when nobody speaks
+local LISTEN_GRACE = 0.6  -- s between the end of speech and listening
+local HOVER_TIME = 0.4    -- s the cursor rests on a control before the click
 
 -- Never read or touched
 local BLOCKED = {
@@ -41,13 +45,16 @@ local running = false     -- working on a request
 local paused = false      -- you are talking
 local toolBusy = false    -- tools of the last reply are still running
 local requests = 0
+local handsFree = false
+local quietUntil = 0      -- hands-free stops listening at this time
+local listenTimer
 local messages, inbox = {}, {}
 local pending = nil       -- {question, detail, yes = fn, no = fn(reason)} waiting for your answer
 local lastList = nil      -- {pid, title, items} that the numbers in `press` refer to
 local lastDraft = nil     -- {pid, title, text} typed by ask_opus, for "make it shorter"
 local steps, request = {}, ""
 local synth, queue = nil, {}
-local panel, outline, hotkey, escTap, lockWatcher
+local panel, outline, hotkey, escTap, lockWatcher, handsFreeHotkey
 local tasks = {}          -- running hs.task objects, so Lua's GC can't collect them
 local opusTask = nil
 local lastEsc = 0
@@ -84,9 +91,12 @@ local YES = {yes = true, yep = true, yeah = true, confirm = true, confirmed = tr
     ["yes do it"] = true, si = true, ["sí"] = true}
 local NO = {no = true, nope = true, cancel = true, stop = true, ["don't"] = true, ["no thanks"] = true}
 
--- "yes", "no", or nil for anything else
+local OFF = {["stop pilot"] = true, ["pilot stop"] = true, ["pilot off"] = true, ["turn off pilot"] = true, ["turn pilot off"] = true}
+
+-- "yes", "no", "off", or nil for anything else
 local function answer(text)
     local t = text:lower():gsub("’", "'"):gsub("[%.,!%?¡¿]", ""):gsub("%s+", " "):match("^%s*(.-)%s*$")
+    if OFF[t] then return "off" end
     return YES[t] and "yes" or NO[t] and "no" or nil
 end
 
@@ -126,56 +136,127 @@ M._pure = {isRisky = isRisky, urlNeedsConfirm = urlNeedsConfirm, answer = answer
     takeSentences = takeSentences, curlQuote = curlQuote, badInput = badInput}
 
 -- ── Panel and outline ─────────────────────────────────────────────
+-- Same surface, dots, badges and key hints as the stt pill and the launcher panels.
 
-local W, PAD = 380, 16
-local GREY = {red = 0.92, green = 0.92, blue = 0.96, alpha = 0.6}
+local W, PAD, MARGIN, RADIUS = 380, 18, 40, 20 -- MARGIN: canvas around the card, for its shadow
 local WHITE = {white = 1}
-local MARKS = {run = {"●", {hex = "#64B0FF"}}, ok = {"✓", {hex = "#30D158"}}, fail = {"✕", {hex = "#FF6961"}},
-    ask = {"?", {hex = "#FFD60A"}}}
+local DIM = {red = 235 / 255, green = 235 / 255, blue = 245 / 255, alpha = 0.6}
+local DIMMER = {red = 235 / 255, green = 235 / 255, blue = 245 / 255, alpha = 0.45}
+local BLUE, YELLOW, GREEN, RED, GRAY = "#0A84FF", "#FFD60A", "#30D158", "#FF453A", "#8E8E93"
+
+local function styled(s, size, color, opts)
+    opts = opts or {}
+    return hs.styledtext.new(s, {font = {name = ".AppleSystemUIFont", size = size}, color = color,
+        paragraphStyle = {lineBreak = opts.wrap and "wordWrap" or "truncateTail", alignment = opts.align,
+            lineSpacing = opts.wrap and 3 or nil}})
+end
 
 local function drawPanel()
     if panel then panel:delete(); panel = nil end
     if not on then return end
-    local els, y = {}, 12
-    local function text(str, size, color, lines, x, font)
-        local h = math.ceil(size * 1.35) * lines
-        els[#els + 1] = {type = "text", text = str, textSize = size, textColor = color, textFont = font,
-            textLineBreak = lines == 1 and "truncateTail" or "wordWrap", frame = {x = x, y = y, w = W - x - PAD, h = h}}
-        return h
+    local els, y = {}, 0  -- y: from the top of the card
+    local function add(e) els[#els + 1] = e end
+    local function size(st)
+        local s = hs.drawing.getTextDrawingSize(st)
+        return math.ceil(s.w) + 2, math.ceil(s.h)
     end
-    y = y + text("Pilot", 13, WHITE, 1, PAD, ".AppleSystemUIFontBold") + 1
-    y = y + text("Esc twice to stop · fn Space to talk", 11, GREY, 1, PAD) + 6
+    local function dot(x, mid, hex)
+        local c = {x = MARGIN + x + 4, y = MARGIN + mid}
+        add({type = "circle", center = c, radius = 5.5, action = "fill", fillColor = {hex = hex, alpha = 0.25}})
+        add({type = "circle", center = c, radius = 4, action = "fill", fillColor = {hex = hex}})
+    end
+    -- One line of text centred on mid, cut off at maxW. Returns its width
+    local function line(st, x, mid, maxW)
+        local w, h = size(st)
+        w = math.min(w, maxW or w)
+        add({type = "text", text = st, frame = {x = MARGIN + x, y = MARGIN + mid - h / 2, w = w, h = h + 2}})
+        return w
+    end
+    local function badge(label, x, mid)
+        local st = styled(label, 10, {red = 235 / 255, green = 235 / 255, blue = 245 / 255, alpha = 0.8})
+        local w, h = size(st)
+        add({type = "rectangle", action = "fill", fillColor = {white = 1, alpha = 0.1}, roundedRectRadii = {xRadius = 4, yRadius = 4},
+            frame = {x = MARGIN + x, y = MARGIN + mid - h / 2 - 2, w = w + 10, h = h + 4}})
+        line(st, x + 5, mid)
+        return w + 10
+    end
+    -- Wrapped text at y. Canvas can't measure wrapped text, so the height comes from each paragraph's width
+    local function block(str, fontSize, color, maxLines)
+        local inner, lines = W - 2 * PAD, 0
+        for para in (str .. "\n"):gmatch("(.-)\n") do
+            lines = lines + math.max(1, math.ceil(size(styled(para, fontSize, color)) * 1.1 / inner))
+        end
+        local _, lineH = size(styled("Ag", fontSize, color))
+        local h = math.min(lines, maxLines) * (lineH + 3)
+        add({type = "text", text = styled(str, fontSize, color, {wrap = true}), frame = {x = MARGIN + PAD, y = MARGIN + y, w = inner, h = h + 2}})
+        y = y + h
+    end
+    local function separator()
+        add({type = "rectangle", action = "fill", fillColor = {white = 1, alpha = 0.08}, frame = {x = MARGIN, y = MARGIN + y, w = W, h = 1}})
+        y = y + 1
+    end
+
+    local status, hex = "Ready", GRAY
+    if paused then status, hex = "Listening", RED
+    elseif pending then status, hex = "Needs your OK", YELLOW elseif running then status, hex = "Working", BLUE end
+    dot(PAD, 22, hex)
+    local x = PAD + 18
+    x = x + line(styled("Pilot", 13, WHITE), x, 22) + 10
+    x = x + badge(status, x, 22) + 6
+    if handsFree then badge("Hands-free", x, 22) end
+    y = 44
+
     if request ~= "" then
-        y = y + text("“" .. request .. "”", 12, GREY, math.min(3, math.ceil(#request / 52)), PAD) + 8
+        separator()
+        y = y + 11
+        block(request, 13, DIM, 3)
+        y = y + 8
+        for i = math.max(1, #steps - 7), #steps do
+            local s, mid = steps[i], y + 12
+            if s.state == "run" then dot(PAD, mid, BLUE)
+            elseif s.state == "ask" then dot(PAD, mid, YELLOW)
+            elseif s.state == "ok" then line(styled("✓", 11, {hex = GREEN}), PAD, mid)
+            else line(styled("✕", 11, {hex = RED}), PAD, mid) end
+            local live = s.state == "run" or s.state == "ask"
+            line(styled(s.text, 13, live and WHITE or DIM), PAD + 18, mid, W - 2 * PAD - 18)
+            y = y + 24
+        end
+        y = y + 8
     end
-    for i = math.max(1, #steps - 8), #steps do
-        local s = steps[i]
-        text(MARKS[s.state][1], 12, MARKS[s.state][2], 1, PAD)
-        y = y + text(s.text, 12, WHITE, 1, PAD + 20) + 4
-    end
+
     if pending then
-        y = y + 6
-        y = y + text(pending.question, 13, WHITE, math.ceil(#pending.question / 46), PAD, ".AppleSystemUIFontBold") + 4
-        if pending.detail then
-            local lines = 0
-            for line in (pending.detail .. "\n"):gmatch("(.-)\n") do lines = lines + math.max(1, math.ceil(#line / 48)) end
-            y = y + text(pending.detail, 12, GREY, math.min(lines, 24), PAD) + 4
+        separator()
+        y = y + 12
+        block(pending.question, 13, WHITE, 3)
+        if pending.detail then y = y + 2; block(pending.detail, 12, DIM, 22) end
+        y = y + 10
+        local bw = (W - 2 * PAD - 8) / 2
+        for i, b in ipairs({{"no", "Cancel", {white = 1, alpha = 0.1}}, {"yes", "Confirm", {hex = BLUE}}}) do
+            local bx = MARGIN + PAD + (i - 1) * (bw + 8)
+            add({id = b[1], type = "rectangle", action = "fill", fillColor = b[3], trackMouseUp = true,
+                roundedRectRadii = {xRadius = 15, yRadius = 15}, frame = {x = bx, y = MARGIN + y, w = bw, h = 30}})
+            add({id = b[1], type = "text", text = styled(b[2], 13, WHITE, {align = "center"}), trackMouseUp = true,
+                frame = {x = bx, y = MARGIN + y + 7, w = bw, h = 18}})
         end
-        y = y + 4
-        for i, b in ipairs({{"yes", "Confirm", {hex = "#0A84FF"}}, {"no", "Cancel", {white = 1, alpha = 0.14}}}) do
-            local x = PAD + (i - 1) * 108
-            els[#els + 1] = {id = b[1], type = "rectangle", action = "fill", fillColor = b[3], trackMouseUp = true,
-                roundedRectRadii = {xRadius = 8, yRadius = 8}, frame = {x = x, y = y, w = 100, h = 28}}
-            els[#els + 1] = {id = b[1], type = "text", text = b[2], textSize = 13, textColor = WHITE, trackMouseUp = true,
-                textAlignment = "center", frame = {x = x, y = y + 5, w = 100, h = 20}}
-        end
-        y = y + 30
+        y = y + 30 + 14
     end
+
+    separator()
+    x = PAD
+    for _, hint in ipairs({{"fn", "Space", pending and "Say yes or no" or running and "Interrupt" or "Talk"}, {"esc", "esc", "Stop"}}) do
+        x = x + badge(hint[1], x, y + 18) + 4
+        x = x + badge(hint[2], x, y + 18) + 6
+        x = x + line(styled(hint[3], 12, DIMMER), x, y + 18) + 16
+    end
+    y = y + 36
+
     local f = hs.screen.mainScreen():frame()
-    panel = hs.canvas.new({x = f.x + f.w - W - 12, y = f.y + 12, w = W, h = y + 12})
-    panel[1] = {type = "rectangle", action = "strokeAndFill", strokeWidth = 0.5, strokeColor = {white = 1, alpha = 0.16},
-        fillColor = {red = 28 / 255, green = 28 / 255, blue = 30 / 255, alpha = 0.95}, roundedRectRadii = {xRadius = 14, yRadius = 14},
-        frame = {x = 0.5, y = 0.5, w = W - 1, h = y + 11}}
+    panel = hs.canvas.new({x = f.x + f.w - W - 12 - MARGIN, y = f.y + 12 - MARGIN, w = W + 2 * MARGIN, h = y + 2 * MARGIN})
+    panel[1] = {type = "rectangle", action = "strokeAndFill", frame = {x = MARGIN, y = MARGIN, w = W, h = y},
+        roundedRectRadii = {xRadius = RADIUS, yRadius = RADIUS},
+        fillColor = {red = 28 / 255, green = 28 / 255, blue = 30 / 255, alpha = 0.97},
+        strokeColor = {white = 1, alpha = 0.16}, strokeWidth = 1,
+        withShadow = true, shadow = {blurRadius = 24, color = {alpha = 0.35}, offset = {h = -8, w = 0}}}
     panel:appendElements(els)
     panel:level(hs.canvas.windowLevels.overlay)
     panel:behavior({"canJoinAllSpaces", "stationary"})
@@ -211,6 +292,86 @@ local function showOutline(i)
     outline:show()
 end
 
+local function after(s, fn) tasks[fn] = hs.timer.doAfter(s, function() tasks[fn] = nil; fn() end) end
+
+-- Moves the real cursor to point at a speed you can follow. Posts mouse events instead of setting the
+-- position, so controls show their hover state and a cursor hidden by typing comes back.
+local glideTimer
+local function glide(point, done)
+    if glideTimer then glideTimer:stop() end
+    local from, began = hs.mouse.absolutePosition(), hs.timer.secondsSinceEpoch()
+    local dx, dy = point.x - from.x, point.y - from.y
+    local seconds = math.min(0.8, 0.3 + math.sqrt(dx * dx + dy * dy) / 2500)
+    glideTimer = hs.timer.doEvery(1 / 60, function()
+        local t = math.min(1, (hs.timer.secondsSinceEpoch() - began) / seconds)
+        local e = t * t * (3 - 2 * t) -- slow at both ends
+        hs.eventtap.event.newMouseEvent(hs.eventtap.event.types.mouseMoved, {x = from.x + dx * e, y = from.y + dy * e}):post()
+        if t == 1 then glideTimer:stop(); glideTimer = nil; done() end
+    end)
+end
+
+-- Before a click or typing: outlines frame, moves the cursor to point and rests there.
+-- done(true), or done(false, why) when you interrupted or took the mouse
+local pointing = false
+local function pointAt(frame, point, alive, done)
+    pointing = true
+    showOutline(frame)
+    glide(point, function() after(HOVER_TIME, function()
+        pointing = false
+        hideOutline()
+        local now = hs.mouse.absolutePosition()
+        if not alive() then return done(false, "Interrupted. Nothing was done.") end
+        if math.abs(now.x - point.x) > 5 or math.abs(now.y - point.y) > 5 then
+            return done(false, "The user took the mouse, so nothing was done. Ask what they want.")
+        end
+        done(true)
+    end) end)
+end
+
+-- For actions without a click: outlines a frame and moves the cursor there, without holding anything up
+local function showPlace(frame, moveCursor)
+    if not frame or pointing or pending or not on then return end
+    showOutline(frame)
+    local mine = outline
+    local function hide() after(0.6, function() if outline == mine then hideOutline() end end) end
+    if moveCursor then glide({x = frame.x + frame.w / 2, y = frame.y + frame.h / 2}, hide) else hide() end
+end
+
+local function pulse(point)
+    local c = hs.canvas.new({x = point.x - 22, y = point.y - 22, w = 44, h = 44})
+    c[1] = {type = "circle", action = "strokeAndFill", radius = 20, strokeWidth = 2,
+        fillColor = {hex = BLUE, alpha = 0.35}, strokeColor = {hex = BLUE}}
+    c:level(hs.canvas.windowLevels.overlay)
+    c:show()
+    c:delete(0.5)
+end
+
+-- A blue glow along the edges of every screen means: Pilot is using the Mac, hands off.
+-- It goes away while Pilot waits for you, listens or is done. Clicks go through it.
+local GLOW = 26 -- pt
+local glows = {}
+local function updateGlow()
+    local working = on and running and not pending and not paused
+    if working == (#glows > 0) then return end
+    for _, c in ipairs(glows) do c:delete(0.3) end
+    glows = {}
+    if not working then return end
+    local strong, clear = {hex = BLUE, alpha = 0.75}, {hex = BLUE, alpha = 0}
+    for _, screen in ipairs(hs.screen.allScreens()) do
+        local f = screen:fullFrame()
+        local c = hs.canvas.new(f)
+        -- Gradient angles: 0 is left to right, 90 top to bottom
+        for _, e in ipairs({{0, 0, GLOW, f.h, 0}, {f.w - GLOW, 0, GLOW, f.h, 180}, {0, 0, f.w, GLOW, 90}, {0, f.h - GLOW, f.w, GLOW, 270}}) do
+            c[#c + 1] = {type = "rectangle", action = "fill", fillGradient = "linear", fillGradientColors = {strong, clear},
+                fillGradientAngle = e[5], frame = {x = e[1], y = e[2], w = e[3], h = e[4]}}
+        end
+        c:level(hs.canvas.windowLevels.overlay)
+        c:behavior({"canJoinAllSpaces", "stationary", "fullScreenAuxiliary"})
+        c:show(0.3)
+        glows[#glows + 1] = c
+    end
+end
+
 -- ── Speech ──────────────────────────────────────────
 
 local function speaking() return synth:isSpeaking() or #queue > 0 end
@@ -218,13 +379,29 @@ local function speaking() return synth:isSpeaking() or #queue > 0 end
 local function updatePill()
     -- An automatic lock would stop a request halfway. Not while waiting for you: you may have left.
     hs.caffeinate.set("displayIdle", on and running and not pending)
+    updateGlow()
     if not on then return stt.setIdlePill(nil) end
     stt.setIdlePill(speaking() and "voice-speaking" or running and not pending and "voice-thinking" or "voice-idle")
+end
+
+-- Hands-free: listen again once it is your turn and Pilot is quiet
+local function maybeListen()
+    if listenTimer then listenTimer:stop(); listenTimer = nil end
+    if not on or not handsFree or paused or speaking() or (running and not pending) then return end
+    listenTimer = hs.timer.doAfter(LISTEN_GRACE, function()
+        listenTimer = nil
+        local left = quietUntil - hs.timer.secondsSinceEpoch()
+        if on and handsFree and not paused and not speaking() and (pending or not running) and left > 1 then stt.listen(left) end
+    end)
 end
 
 local function speakNext()
     if #queue > 0 and not synth:isSpeaking() then synth:speak(table.remove(queue, 1)) end
     updatePill()
+    if not speaking() then
+        quietUntil = hs.timer.secondsSinceEpoch() + QUIET_LIMIT
+        maybeListen()
+    end
 end
 
 local function say(text)
@@ -236,6 +413,7 @@ end
 
 local function silence()
     queue = {}
+    if listenTimer then listenTimer:stop(); listenTimer = nil end
     synth:stop()
 end
 
@@ -292,8 +470,6 @@ local function t3(args, done)
     run("/bin/zsh", argv, 30, done)
 end
 
-local function after(s, fn) tasks[fn] = hs.timer.doAfter(s, function() tasks[fn] = nil; fn() end) end
-
 -- ── Reading and using the front window ────────────────────────────
 
 -- done(list) or done(nil, why)
@@ -326,9 +502,11 @@ local function describe(list)
     return table.concat(lines, "\n")
 end
 
-local function readAndRemember(done)
+-- show: "window" outlines the window, "cursor" also moves the cursor there
+local function readAndRemember(done, show)
     readWindow(function(list, why)
         lastList = list
+        if list and show then showPlace(list.window, show == "cursor") end
         done(list ~= nil, list and describe(list) or why)
     end)
 end
@@ -359,17 +537,12 @@ local function pressItem(n, alive, done)
         find(function(item, why)
             if not item then hideOutline(); return done(false, why) end
             if not alive() then hideOutline(); return done(false, "Interrupted before the click.") end
-            showOutline(item)
             local point = {x = item.x + item.w / 2, y = item.y + item.h / 2}
-            hs.mouse.absolutePosition(point)
-            after(OUTLINE_TIME, function()
-                hideOutline()
-                local now, front = hs.mouse.absolutePosition(), hs.application.frontmostApplication()
-                if not alive() then return done(false, "Interrupted before the click.") end
-                if math.abs(now.x - point.x) > 5 or math.abs(now.y - point.y) > 5 then
-                    return done(false, "The user took the mouse, so nothing was clicked. Ask what they want.")
-                end
+            pointAt(item, point, alive, function(ok, reason)
+                if not ok then return done(false, reason) end
+                local front = hs.application.frontmostApplication()
                 if not front or front:pid() ~= old.pid then return done(false, "Another app came to the front. Nothing was clicked.") end
+                pulse(point)
                 hs.eventtap.leftClick(point)
                 after(0.8, function() readAndRemember(function(_, text) done(true, "Clicked. The window now:\n" .. text) end) end)
             end)
@@ -408,20 +581,30 @@ local function typeHere(text, alive, undoFirst, done)
                 end)
             end)
         end
-        if not undoFirst then return paste() end
-        local d = lastDraft
-        local start = d and d.text:gsub("%s+", " "):sub(1, 25)
-        if not d or d.pid ~= list.pid or not plainText(list):gsub("%s+", " "):find(start, 1, true) then
-            return done(false, "The previous draft isn't in this window, so it can't be replaced.")
-        end
-        hs.eventtap.keyStroke({"cmd"}, "z")
-        after(0.5, function()
-            readWindow(function(now)
-                if now and plainText(now):gsub("%s+", " "):find(start, 1, true) then
-                    return done(false, "Couldn't remove the previous draft. Ask the user to delete it.")
-                end
-                paste()
+        local function replaceDraft()
+            local d = lastDraft
+            local start = d and d.text:gsub("%s+", " "):sub(1, 25)
+            if not d or d.pid ~= list.pid or not plainText(list):gsub("%s+", " "):find(start, 1, true) then
+                return done(false, "The previous draft isn't in this window, so it can't be replaced.")
+            end
+            if not front() then return done(false, "Another app came to the front. Nothing was typed.") end
+            hs.eventtap.keyStroke({"cmd"}, "z")
+            after(0.5, function()
+                readWindow(function(now)
+                    if now and plainText(now):gsub("%s+", " "):find(start, 1, true) then
+                        return done(false, "Couldn't remove the previous draft. Ask the user to delete it.")
+                    end
+                    paste()
+                end)
             end)
+        end
+        local change = undoFirst and replaceDraft or paste
+        local field = list.field
+        if not field then return change() end
+        -- Near the top of the field, where text usually starts
+        pointAt(field, {x = field.x + field.w / 2, y = field.y + math.min(30, field.h / 2)}, alive, function(ok, reason)
+            if not ok then return done(false, reason) end
+            change()
         end)
     end)
 end
@@ -534,6 +717,7 @@ local function askOpus(input, alive, done)
     if input.source == "window" then
         readWindow(function(list, why)
             if not list then return done(false, why) end
+            showPlace(list.window, false)
             go(list.app .. " - " .. list.title .. "\n" .. plainText(list))
         end)
     elseif input.source == "mail" then
@@ -547,6 +731,15 @@ local function askOpus(input, alive, done)
 end
 
 -- ── Mail, Calendar, T3 Code ───────────────────────────────────────
+
+-- Shows the front window once a command has brought this app forward
+local function showApp(bundle)
+    readWindow(function(list) if list and list.bundle == bundle then showPlace(list.window, true) end end)
+end
+
+local function openT3(path)
+    t3({"app", path}, function() after(0.5, function() showApp("com.t3tools.t3code") end) end)
+end
 
 local MAIL_LIST = [[
 on run argv
@@ -605,6 +798,7 @@ local function readCalendar(offset, done)
             readWindow(function(list, why)
                 if not list then return done(false, why) end
                 if list.bundle ~= "com.apple.iCal" then return done(false, "Calendar isn't in front.") end
+                showPlace(list.window, true)
                 local events, seen = {}, {}
                 -- ponytail: matches Calendar's English accessibility text; needs more patterns in another language
                 for _, i in ipairs(list.items) do
@@ -670,14 +864,14 @@ tool("open", "Open an app by its name, or a web page by its full https address."
             elseif target:find("[:/]") or not hs.application.launchOrFocus(target) then
                 return done(false, "There is no app with that name.")
             end
-            after(1.2, function() readAndRemember(function(_, text) done(true, "Opened.\n" .. text) end) end)
+            after(1.2, function() readAndRemember(function(_, text) done(true, "Opened.\n" .. text) end, "cursor") end)
         end
         if not ask then return go() end
         confirm("Open this address?", target:sub(1, 900), go, function(why) done(false, why) end)
     end)
 
 tool("read_window", "Read the front window: its text, and its controls with a number for `press`.", {},
-    function(_, _, done) readAndRemember(done) end)
+    function(_, _, done) readAndRemember(done, "window") end)
 
 tool("press", "Click a control from the last window listing. Returns the new listing.", {item = int("Number in brackets")},
     function(input, alive, done) pressItem(input.item, alive, done) end)
@@ -694,7 +888,7 @@ tool("press_key", "Press one key in the front app.", {key = {type = "string", en
             local front = hs.application.frontmostApplication()
             if not alive() or not front or front:pid() ~= app:pid() then return done(false, "The front app changed. Nothing was pressed.") end
             hs.eventtap.keyStroke({}, input.key)
-            after(0.8, function() readAndRemember(function(_, text) done(true, text) end) end)
+            after(0.8, function() readAndRemember(function(_, text) done(true, text) end, "cursor") end)
         end
         if input.key ~= "return" then return go() end
         confirm("Press Return in " .. app:name() .. "?", nil, go, function(why) done(false, why) end)
@@ -705,7 +899,10 @@ tool("read_calendar", "Show one day in Calendar and read its events.", {day_offs
 
 tool("mail_list", "Show Mail and list the newest inbox messages: id, sender, subject, date.", {count = int("How many, 1 to 30")},
     function(input, _, done)
-        applescript(MAIL_LIST, {math.max(1, math.min(30, input.count))}, function(ok, out, err) done(ok, ok and out or err) end)
+        applescript(MAIL_LIST, {math.max(1, math.min(30, input.count))}, function(ok, out, err)
+            if ok then showApp("com.apple.mail") end
+            done(ok, ok and out or err)
+        end)
     end)
 
 tool("mail_open", "Open a message, or a reply to it, in its own window. After a reply opens, the cursor is in its body, ready for ask_opus.",
@@ -713,7 +910,10 @@ tool("mail_open", "Open a message, or a reply to it, in its own window. After a 
     function(input, _, done)
         applescript(MAIL_OPEN, {input.message_id, input.as}, function(ok)
             if not ok then return done(false, "That message isn't among the newest 50 in the inbox.") end
-            after(1.5, function() done(true, input.as == "open" and "The message is open." or "The reply window is open.") end)
+            after(1.5, function()
+                showApp("com.apple.mail")
+                done(true, input.as == "open" and "The message is open." or "The reply window is open.")
+            end)
         end)
     end)
 
@@ -729,7 +929,7 @@ tool("t3_threads", "List the threads of a T3 Code project. Use an empty project 
     function(input, _, done)
         t3Project(input.project, function(p, names)
             if not p then return done(true, names) end
-            t3({"app", p.path}, function() end)
+            openT3(p.path)
             t3({"thread", "list", "--project", p.path, "--json"}, function(ok, out, err)
                 local good, rows = pcall(hs.json.decode, out)
                 if not ok or not good then return done(false, "T3 Code didn't answer: " .. err:sub(1, 300)) end
@@ -755,7 +955,7 @@ tool("t3_start", "Start a T3 Code thread: a coding agent that works on its own i
             if not alive() then return done(false, "Interrupted.") end
             confirm("Start this thread in " .. p.title .. "?", input.message:sub(1, 1100) .. (#input.message > 1100 and " [...]" or ""), function()
                 if not alive() then return done(false, "Interrupted.") end
-                t3({"app", p.path}, function() end)
+                openT3(p.path)
                 t3({"thread", "start", "--generate-title", "--", p.path, input.message}, function(ok, out, err)
                     done(ok, ok and "Started: " .. out or err:sub(1, 300))
                 end)
@@ -792,6 +992,8 @@ local function finishRun(text)
     text = (text or ""):gsub("%f[%a]Done%.?%s*$", "") -- Haiku also adds it after real answers
     if text:match("%w") then say(text) end
     updatePill()
+    quietUntil = hs.timer.secondsSinceEpoch() + QUIET_LIMIT
+    maybeListen()
 end
 
 -- Only the fields the API needs back
@@ -900,6 +1102,7 @@ step = function(retry)
 end
 
 local function hear(text)
+    if answer(text) == "off" then return hs.timer.doAfter(0, M.off) end -- after stt has finished this recording
     if pending then return M._resolve(answer(text) or text) end
     if not running then
         steps, requests, running = {}, 0, true
@@ -919,6 +1122,8 @@ function M.claimRecording()
     if voiceMode.isActive() then M.off(); return nil end
     silence()
     paused = true
+    updateGlow()
+    drawPanel()
     if running and not pending then
         gen = gen + 1
         if opusTask then opusTask:terminate() end
@@ -928,7 +1133,9 @@ function M.claimRecording()
         if s ~= session then return end
         paused = false
         if text then return hear(text) end
+        drawPanel()
         updatePill()
+        maybeListen() -- a cough or an empty recording; does nothing once quietUntil has passed
         step()
     end
 end
@@ -938,10 +1145,12 @@ end
 local function clear()
     session, gen = session + 1, gen + 1
     running, paused, toolBusy, pending, lastList, lastDraft = false, false, false, nil, nil, nil
+    pointing, handsFree = false, false
     messages, inbox, steps, request = {}, {}, {}, ""
     for t in pairs(tasks) do if type(t) == "userdata" then pcall(t.terminate, t) end end
     silence()
     hideOutline()
+    if glideTimer then glideTimer:stop(); glideTimer = nil end
 end
 
 function M.on()
@@ -971,6 +1180,17 @@ end
 
 function M.toggle() if on then M.off() else M.on() end end
 
+function M.toggleHandsFree()
+    if not on then M.on() end
+    if not on then return end
+    handsFree = not handsFree
+    quietUntil = hs.timer.secondsSinceEpoch() + QUIET_LIMIT
+    -- Turning it off also drops what the microphone is recording right now
+    if not handsFree and paused then stt.discard() end
+    drawPanel()
+    maybeListen()
+end
+
 -- cfg.stt, cfg.voice_mode: the modules (required). cfg.api_key: Anthropic key. cfg.hotkey: {mods, key}.
 function M.init(cfg)
     stt, voiceMode, apiKey = cfg.stt, cfg.voice_mode, cfg.api_key
@@ -989,12 +1209,14 @@ function M.init(cfg)
     end):start()
     local key = cfg.hotkey or {{"ctrl", "alt"}, "p"}
     hotkey = hs.hotkey.bind(key[1], key[2], M.toggle)
+    handsFreeHotkey = hs.hotkey.bind({"ctrl", "alt", "shift"}, key[2], M.toggleHandsFree)
     return M
 end
 
 function M.stop()
     M.off()
     if hotkey then hotkey:delete(); hotkey = nil end
+    if handsFreeHotkey then handsFreeHotkey:delete(); handsFreeHotkey = nil end
     if lockWatcher then lockWatcher:stop(); lockWatcher = nil end
 end
 

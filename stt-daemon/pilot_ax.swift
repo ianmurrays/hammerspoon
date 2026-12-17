@@ -1,13 +1,22 @@
 // Lists what is in an app's focused window, for pilot.lua. Reads only, never presses anything.
 // Usage: pilot-ax <pid>
-// Prints {"title", "focus", "secure", "items": [{"role", "label", "act", "x", "y", "w", "h"}]}
+// Prints {"title", "window": frame, "focus", "field": frame of the focused element, "secure",
+//         "items": [{"role", "label", "act", "x", "y", "w", "h"}]}
 // A separate process, because walking the tree in Lua would block Hammerspoon's main thread.
 
 import AppKit
 import ApplicationServices
 
 struct Item: Encodable { let role, label: String; let act: Bool; let x, y, w, h: Double }
-struct Output: Encodable { var title = "", focus = ""; var secure = false; var items: [Item] = [] }
+struct Box: Encodable { let x, y, w, h: Double; init(_ f: CGRect) { x = f.minX; y = f.minY; w = f.width; h = f.height } }
+struct Output: Encodable {
+    var title: String
+    var window: Box
+    var focus = ""
+    var field: Box?
+    var secure = false
+    var items: [Item]
+}
 
 let actionable: Set<String> = ["AXButton", "AXLink", "AXTextField", "AXTextArea", "AXCheckBox", "AXPopUpButton",
                                "AXMenuButton", "AXComboBox", "AXRadioButton", "AXMenuItem", "AXDisclosureTriangle"]
@@ -93,9 +102,11 @@ if !result.web {
     }
 }
 
-var out = Output(title: string(window, "AXTitle") ?? "", items: result.items)
+var out = Output(title: string(window, "AXTitle") ?? "", window: Box(bounds), items: result.items)
 if let f = attr(ax, "AXFocusedUIElement") {
     out.focus = attr(f as! AXUIElement, "AXRole") as? String ?? ""
     out.secure = isSecure(f as! AXUIElement)
+    // The part inside the window: a long page or document reaches past it
+    if let b = frame(f as! AXUIElement)?.intersection(bounds), b.width > 2, b.height > 2 { out.field = Box(b) }
 }
 FileHandle.standardOutput.write(try JSONEncoder().encode(out))
