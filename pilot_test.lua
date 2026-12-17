@@ -63,4 +63,12 @@ for _, w in ipairs({"2026-02-29 15:00", "2026-12-17 24:00", "2026-13-01 10:00", 
 -- The inbox comes grouped by account, not by date
 local mails, total = p.newestMail("2026-12-15T14:07:40\t1\ttrue\ta\told\n2026-12-17T10:13:20\t2\tfalse\tb\t\n2026-12-16T11:00:00\t3\ttrue\tc\tmid\n", 2)
 assert(total == 3 and #mails == 2 and mails[1] == "2 | b |  | 2026-12-17 10:13:20 | unread" and mails[2]:find("^3 | "))
+
+local talk = {{role = "user", content = {{type = "text", text = "hi"}}},
+    {role = "assistant", content = {{type = "thinking", thinking = "x"}, {type = "tool_use", name = "press", input = {}}}},
+    {role = "user", content = {{type = "tool_result", content = "gone", is_error = true}}}}
+local function encode() return "{}" end
+assert(p.transcript(talk, encode, 1000) == "USER: hi\nACTION: press {}\nFAILED: gone")
+assert(p.transcript(talk, encode, 30) == "(older part left out)\nACTION: press {}\nFAILED: gone")
+assert(p.isStuck("Mail didn't answer") and not p.isStuck("The user said no to: Send? Not done.") and not p.isStuck("Interrupted."))
 print("pilot: ok")
