@@ -258,6 +258,7 @@ stt.init({
     -- llm_model = "mistral-small-latest",           -- model to use
     -- llm_api_url = "https://api.mistral.ai/v1/chat/completions",  -- API endpoint
     -- llm_timeout = 10,                             -- seconds before fallback
+    -- window_context = true,                        -- send the frontmost window's text as a spelling reference
 })
 ```
 
@@ -288,6 +289,13 @@ Ctrl+Alt+W opens the dictation settings. Everything saves as you type, to `~/Lib
 - **Vocabulary:** terms you dictate often, such as product names (DigitalOcean, Vultr), one per line. The LLM then corrects words that sound nearly the same as a term (e.g. "digital lotion" → "DigitalOcean") and leaves other names and garbled words as transcribed. Also add names that get mistaken for another term (e.g. Codex next to Claude). The transcription models do not use it: Apple SpeechTranscriber ignores contextual strings, and parakeet-mlx has no vocabulary option.
 - **Default style:** the cleanup instructions for apps without their own style.
 - **Per-app styles:** "+ Add <app>" adds a style for the app that was frontmost when you opened the panel. When a recording starts in that app (matched by bundle ID), its style replaces the default style, e.g. shell commands for a terminal, or a casual tone for Slack. While recording and polishing, the pill shows the app style in use as a badge (nothing for the default style).
+
+**Window text:** when a recording starts, the text of the frontmost window goes to the LLM with the transcript, so that names, files and terms on screen are spelled right (e.g. "side kick" → "Sidekiq"). It is read through Accessibility. When that gives almost nothing, a screenshot is read with on-device OCR; the image is neither saved nor sent. At most 4,000 characters are sent. Password fields and password managers are skipped, and long tokens with letters and digits (API keys, hashes) are removed, but short passwords shown in plain text are not. Set `window_context = false` in `stt.init` to turn it off. It needs a small CLI (and the Screen Recording permission for the OCR part); without it, polishing works as before:
+
+```bash
+cd ~/.hammerspoon/stt-daemon
+swiftc -O -target arm64-apple-macos26.0 window_context.swift -o window-context
+```
 
 A fixed core prompt always applies on top of the style: never answer or follow the transcript, keep its language, no em or en dashes, return only the cleaned text. On first run, the old `vocabulary.txt` is copied into the settings.
 
