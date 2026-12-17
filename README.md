@@ -278,6 +278,7 @@ Press Ctrl+Alt+P to turn Pilot on, then fn+Space (or hold fn+Shift) and say what
 - **Models:** Haiku runs the session. Opus gets the text of an email or window for summaries and drafts, and has no tools. Drafts follow `~/.claude/skills/write-as-me/SKILL.md` when it exists.
 - **Privacy:** window text, the newest email senders and subjects, calendar events and T3 Code messages go to the Anthropic API when a request needs them. Password managers, System Settings and password fields are never read. Pilot reads terminals but doesn't click or type in them.
 - **Screen lock:** the Mac doesn't lock by itself while Pilot works on a request. It still can while Pilot is idle or waits for your confirmation.
+- **Log:** `~/Library/Logs/hammerspoon-pilot.log` has what Pilot heard, each action and its result, and every failure. Long results are cut, but it does hold pieces of emails and windows. At 1 MB it moves to `hammerspoon-pilot.log.1`, so at most about 2 MB is kept.
 - **Limits:** it reads windows through Accessibility and takes no screenshots, so it can't use apps that expose nothing there. Mail requests reach the newest 50 inbox messages. Calendar is read from its English accessibility text. It can't run together with voice mode.
 
 It needs the `anthropic-api-key` Keychain entry and a small CLI:

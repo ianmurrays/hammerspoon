@@ -88,7 +88,13 @@ guard let pid = CommandLine.arguments.dropFirst().first.flatMap({ pid_t($0) }),
       let app = NSRunningApplication(processIdentifier: pid) else { exit(1) }
 let ax = AXUIElementCreateApplication(pid)
 AXUIElementSetMessagingTimeout(ax, 0.5)
-guard let w = attr(ax, "AXFocusedWindow") ?? attr(ax, "AXMainWindow"), let bounds = frame(w as! AXUIElement) else { exit(1) }
+guard let w = attr(ax, "AXFocusedWindow") ?? attr(ax, "AXMainWindow"), let bounds = frame(w as! AXUIElement) else {
+    // For Pilot's log. -25204: the app didn't answer in time, -25212: it has no window
+    var v: CFTypeRef?
+    let code = AXUIElementCopyAttributeValue(ax, "AXFocusedWindow" as CFString, &v).rawValue
+    FileHandle.standardError.write(Data("no window, accessibility code \(code)\n".utf8))
+    exit(1)
+}
 let window = w as! AXUIElement
 
 var result = walk(window, bounds)
