@@ -53,9 +53,9 @@ local d, steps = m.parseSkill(m.skillFile(skill))
 assert(d == skill.description and steps == skill.steps)
 assert(not m.checkSkill("../..", "d", "s") and not m.checkSkill("a", "", "s") and not m.checkSkill("a", "d", ("l\n"):rep(12)))
 
-local log, n, newest = m.logSince("2026-01-01 10:00:00 heard: old\n2026-01-01 10:00:05 heard: new\n2026-01-01 10:00:06 haiku: 1s\n"
+local log, n, newest = m.logSince("2026-01-01 10:00:00 heard: old\n2026-01-01 10:00:05 heard: new\n2026-01-01 10:00:06 sonnet: 1s\n"
     .. "2026-01-01 10:00:07 ok: x\n", "2026-01-01 10:00:00")
-assert(n == 1 and newest == "2026-01-01 10:00:07" and not log:find("old") and not log:find("haiku"))
+assert(n == 1 and newest == "2026-01-01 10:00:07" and not log:find("old") and not log:find("sonnet"))
 
 assert(p.parseWhen("2028-02-29 15:00").day == 29)
 for _, w in ipairs({"2026-02-29 15:00", "2026-12-17 24:00", "2026-13-01 10:00", "3pm", ""}) do assert(not p.parseWhen(w), w) end

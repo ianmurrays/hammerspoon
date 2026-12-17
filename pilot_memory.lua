@@ -165,7 +165,7 @@ function M.about()
     return "\n\n<soul>\n" .. (read("SOUL.md") or SOUL) .. "</soul>\n\n<memory>\n" .. (read("MEMORY.md") or "") .. "</memory>"
 end
 
--- The same plus the skill list, for Haiku. Read once per session, so the prompt cache holds.
+-- The same plus the skill list, for Sonnet. Read once per session, so the prompt cache holds.
 function M.prompt()
     local lines = {}
     for i, s in ipairs(M.skills()) do lines[i] = s.name .. ": " .. s.description end

@@ -1,4 +1,4 @@
--- Pilot: control the Mac by voice. Claude Haiku picks the next action, this file runs it where you
+-- Pilot: control the Mac by voice. Claude Sonnet picks the next action, this file runs it where you
 -- can see it, and Claude Opus does the reading and writing (summaries, email replies).
 --
 -- Every action is a line in the panel at the top right, and a control gets an outline before it is
@@ -13,7 +13,7 @@
 -- the panel and not spoken.
 -- ~/Library/Logs/hammerspoon-pilot.log has every request, action and failure.
 -- pilot_memory.lua keeps what Pilot learns: facts, skills and the weekly review of that log.
--- Opus reads mail and windows but has no tools. Haiku has the tools and never gets that text back.
+-- Opus reads mail and windows but has no tools. Sonnet has the tools and never gets that text back.
 
 local M = {}
 local toast = require("toast")
@@ -1262,7 +1262,7 @@ local function finishRun(text)
     running = false
     for _, s in ipairs(steps) do if s.state == "run" then s.state = "ok" end end
     drawPanel()
-    text = (text or ""):gsub("%f[%a]Done%.?%s*$", "") -- Haiku also adds it after real answers
+    text = (text or ""):gsub("%f[%a]Done%.?%s*$", "") -- Sonnet also adds it after real answers
     log("answer", text, 1000)
     if text:match("%w") then tell(text) end
     updatePill()
@@ -1274,6 +1274,7 @@ end
 local function cleanBlock(b)
     if b.type == "text" then return {type = "text", text = b.text} end
     if b.type == "thinking" then return {type = "thinking", thinking = b.thinking or "", signature = b.signature} end
+    if b.type == "fallback" then return b end -- another model answered; the API needs to see where
     if b.type == "redacted_thinking" then return {type = b.type, data = b.data} end
     if b.type == "tool_use" then return {type = "tool_use", id = b.id, name = b.name,
         -- hs.json would write an empty table as [], which the API rejects
@@ -1301,7 +1302,7 @@ local function runTools(calls)
         local t, input = TOOLS[call.name], call.input
         log("action", call.name .. " " .. hs.json.encode(input or {}), 1000)
         if not alive() then return finish(false, "Not executed: the user interrupted.") end
-        -- Its number came from the listing Haiku had when it wrote these calls
+        -- Its number came from the listing Sonnet had when it wrote these calls
         if call.name == "press" and lastList ~= listed then
             return finish(false, "Not executed: the controls were numbered again after you picked this one. Pick from the newest listing, and press once per turn.")
         end
@@ -1328,7 +1329,7 @@ local function runTools(calls)
     nextCall(1)
 end
 
--- One request to Haiku. Does nothing while you talk or a tool runs; both call it again when done.
+-- One request to Sonnet. Does nothing while you talk or a tool runs; both call it again when done.
 step = function(retry)
     if not on or not running or paused or toolBusy then return end
     if #inbox > 0 then
@@ -1343,15 +1344,15 @@ step = function(retry)
     local tools = {}
     for i, name in ipairs(ORDER) do tools[i] = TOOLS[name].spec end
     local s, g = session, gen
-    -- ponytail: the whole conversation is resent each time and Haiku costs 5x more past 100K tokens.
+    -- ponytail: the whole conversation is resent each time, so a long session gets slower and costs more.
     -- A new session starts empty; add compaction if sessions get that long.
     local body = hs.json.encode({
-        model = "claude-haiku-5-5", max_tokens = 8000, output_config = {effort = "low"},
+        model = "claude-sonnet-5-5", max_tokens = 8000, output_config = {effort = "low"}, fallbacks = "default",
         cache_control = {type = "ephemeral"}, system = systemPrompt, tools = tools, messages = messages,
     })
     local began = hs.timer.secondsSinceEpoch()
     hs.http.asyncPost(API_URL, body, {["x-api-key"] = apiKey, ["anthropic-version"] = API_VERSION,
-        ["Content-Type"] = "application/json"}, function(status, out)
+        ["anthropic-beta"] = "server-side-fallback-2026-07-01", ["Content-Type"] = "application/json"}, function(status, out)
         if s ~= session or g ~= gen then return end -- you interrupted: this reply is dropped
         local ok, resp = pcall(hs.json.decode, out or "")
         if status ~= 200 or not ok or not resp then
@@ -1362,7 +1363,7 @@ step = function(retry)
             return finishRun("I couldn't reach Claude.")
         end
         local u = resp.usage or {}
-        log("haiku", string.format("%.1fs, %d tokens in (%d cached), %d out", hs.timer.secondsSinceEpoch() - began,
+        log("sonnet", string.format("%.1fs, %d tokens in (%d cached), %d out", hs.timer.secondsSinceEpoch() - began,
             (u.input_tokens or 0) + (u.cache_read_input_tokens or 0) + (u.cache_creation_input_tokens or 0),
             u.cache_read_input_tokens or 0, u.output_tokens or 0))
         local content, calls, text = {}, {}, ""
@@ -1372,7 +1373,7 @@ step = function(retry)
             if b.type == "text" then text = text .. b.text end
         end
         if resp.stop_reason ~= "tool_use" and resp.stop_reason ~= "end_turn" then
-            log("error", "Haiku stopped with " .. tostring(resp.stop_reason))
+            log("error", "Sonnet stopped with " .. tostring(resp.stop_reason))
             return finishRun("I couldn't finish that.")
         end
         if #content > 0 then messages[#messages + 1] = {role = "assistant", content = content} end
