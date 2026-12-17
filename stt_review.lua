@@ -92,7 +92,7 @@ function M.run()
 		hs.settings.set(LAST_KEY, newest)
 		notify("Dictation review: " .. count .. " entries", out:match("[^\n]+"), path)
 	end, {
-		"-p", "--model", "opus", "--system-prompt", PROMPT, "--tools", "", "--setting-sources", "",
+		"-p", "--model", "sonnet", "--system-prompt", PROMPT, "--tools", "", "--setting-sources", "",
 		"--strict-mcp-config", "--no-session-persistence",
 	})
 	task:setWorkingDirectory(DIR)
