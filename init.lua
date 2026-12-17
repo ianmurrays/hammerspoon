@@ -142,10 +142,13 @@ gifFinder.init({
 screenBlur.init({})
 
 -- Initialize STT (fn+Space toggle, fn+Shift hold-to-talk)
--- One-time setup: security add-generic-password -a "$USER" -s "mistral-api-key" -w "YOUR_API_KEY"
-local mistralApiKey = getKeychainPassword("mistral-api-key", os.getenv("USER"))
+-- The transcript polish uses Claude Haiku when this key exists, else Mistral (mistral-api-key).
+-- One-time setup (asks for the key): security add-generic-password -a "$USER" -s "anthropic-api-key" -w
+local anthropicApiKey = getKeychainPassword("anthropic-api-key", os.getenv("USER"))
 stt.init({
-	llm_api_key = mistralApiKey,
+	llm_api_key = anthropicApiKey or getKeychainPassword("mistral-api-key", os.getenv("USER")),
+	llm_api_url = anthropicApiKey and "https://api.anthropic.com/v1/messages",
+	llm_model = anthropicApiKey and "claude-haiku-5-5",
 	backend = "apple",
 	locales = { "en-US", "es-CL" },
 	-- In voice mode, recordings go to Claude Code instead of the frontmost app

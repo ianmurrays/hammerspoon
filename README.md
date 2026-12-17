@@ -187,7 +187,10 @@ security add-generic-password -a "$USER" -s "slack-status-token" -w "YOUR_TOKEN"
 # Klipy GIF search API key (https://partner.klipy.com)
 security add-generic-password -a "$USER" -s "klipy-api-key" -w "YOUR_API_KEY"
 
-# Mistral API key for STT post-processing (optional — omit to disable)
+# Anthropic API key for STT post-processing with Claude Haiku (optional; asks for the key)
+security add-generic-password -a "$USER" -s "anthropic-api-key" -w
+
+# Mistral API key for STT post-processing (used when there is no Anthropic key — omit both to disable)
 security add-generic-password -a "$USER" -s "mistral-api-key" -w "YOUR_API_KEY"
 
 # ntfy.sh topics to receive as macOS notifications, comma-separated (optional — omit to disable)
@@ -244,20 +247,20 @@ A tap of fn+Shift (less than 250 ms) switches to the next locale and shows it in
 
 #### LLM Post-Processing (Optional)
 
-When a Mistral API key is present in the keychain, transcribed text is sent through the Mistral API to remove filler words, fix punctuation/capitalization, and apply light grammar corrections. The pill overlay shows a purple "Polishing" spinner during this step. If the API call fails or times out (10s), the raw transcription is pasted instead. With the Apple backend, the whole transcript so far is also polished while you speak (one request at a time, the next one starts when the reply arrives), and a panel above the pill shows the latest polished version. When the last live polish covers the final transcript exactly, it is pasted without another request. With the Apple backend, the request also gives the locale of the recording (for example `es-CL`), so that Mistral does not guess the language.
+When an Anthropic API key (Claude Haiku 5.5) or a Mistral API key (Mistral Small) is present in the keychain, transcribed text is sent to that API to remove filler words, fix punctuation/capitalization, and apply light grammar corrections. The pill overlay shows a purple "Polishing" spinner during this step. If the API call fails or times out (10s), the raw transcription is pasted instead. With the Apple backend, the whole transcript so far is also polished while you speak (one request at a time, the next one starts when the reply arrives), and a panel above the pill shows the latest polished version. When the last live polish covers the final transcript exactly, it is pasted without another request. With the Apple backend, the request also gives the locale of the recording (for example `es-CL`), so that the model does not guess the language.
 
 Configuration options in `init.lua`:
 
 ```lua
 stt.init({
-    llm_api_key = mistralApiKey,
+    llm_api_key = apiKey,
     -- llm_model = "mistral-small-latest",           -- model to use
     -- llm_api_url = "https://api.mistral.ai/v1/chat/completions",  -- API endpoint
     -- llm_timeout = 10,                             -- seconds before fallback
 })
 ```
 
-The API uses the OpenAI-compatible chat completions format, so other providers (OpenRouter, Groq, Together, etc.) work by changing `llm_api_url`, `llm_model`, and `llm_api_key`.
+An `api.anthropic.com` URL uses the Anthropic Messages format. Any other URL uses the OpenAI-compatible chat completions format, so other providers (OpenRouter, Groq, Together, etc.) work by changing `llm_api_url`, `llm_model`, and `llm_api_key`.
 
 #### Voice Mode (Claude Code)
 
@@ -281,7 +284,7 @@ For a natural voice, download a Premium voice (System Settings → Accessibility
 
 Ctrl+Alt+W opens the dictation settings. Everything saves as you type, to `~/Library/Mobile Documents/com~apple~CloudDocs/STT/settings.json`, which is read again at each recording start. Without an LLM API key, these settings have no effect.
 
-- **Vocabulary:** terms you dictate often, such as product names (DigitalOcean, Vultr), one per line. The LLM then corrects words that sound like a term (e.g. "digital lotion" → "DigitalOcean") when the context fits. The transcription models do not use it: Apple SpeechTranscriber ignores contextual strings, and parakeet-mlx has no vocabulary option.
+- **Vocabulary:** terms you dictate often, such as product names (DigitalOcean, Vultr), one per line. The LLM then corrects words that sound nearly the same as a term (e.g. "digital lotion" → "DigitalOcean") and leaves other names and garbled words as transcribed. Also add names that get mistaken for another term (e.g. Codex next to Claude). The transcription models do not use it: Apple SpeechTranscriber ignores contextual strings, and parakeet-mlx has no vocabulary option.
 - **Default style:** the cleanup instructions for apps without their own style.
 - **Per-app styles:** "+ Add <app>" adds a style for the app that was frontmost when you opened the panel. When a recording starts in that app (matched by bundle ID), its style replaces the default style, e.g. shell commands for a terminal, or a casual tone for Slack. While recording and polishing, the pill shows the app style in use as a badge (nothing for the default style).
 
