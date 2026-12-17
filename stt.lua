@@ -94,6 +94,7 @@ local fnShiftDownAt = 0        -- event timestamp (ns) of the last fn+shift pres
 local fnShiftStarted = false   -- the last fn+shift press started a session
 local submitAfterPaste = false -- ctrl is (was) held with fn+shift: press Return after pasting
 local ctrlUpTimer = nil        -- clears submitAfterPaste a moment after ctrl comes up
+local pastedApp = nil          -- pid of the app the last transcript was pasted into, nil after a key press or click there
 local localeIndex = 1          -- index into config.locales
 local sessionLocale = nil      -- locale sent with the last "start" command
 local animTimer = nil
@@ -270,8 +271,14 @@ deliverText = function(text)
     deliver = nil
     if not text or #text == 0 then text = nil end
     if d then d(text) return end
+    if not text then return end
+    local front = hs.application.frontmostApplication()
+    local pid = front and front:pid()
+    -- Nothing touched since the last paste here: the cursor is still right after that text
+    if pid and pid == pastedApp then text = " " .. text end
     pasteText(text)
-    if text and submitAfterPaste then hs.eventtap.keyStroke({}, "return") end
+    pastedApp = not submitAfterPaste and pid or nil
+    if submitAfterPaste then hs.eventtap.keyStroke({}, "return") end
 end
 
 appendHistory = function(rawText, polishedText)
@@ -1356,10 +1363,25 @@ function M.init(cfg)
         local t = e:timestamp()
         return t ~= 0 and t or hs.timer.absoluteTime()
     end
+    -- The cursor may have moved: the next transcript gets no leading space.
+    -- Keys and clicks in other apps don't count.
+    local function forgetPaste()
+        local front = hs.application.frontmostApplication()
+        if front and front:pid() == pastedApp then pastedApp = nil end
+    end
+    local sourcePid = hs.eventtap.event.properties.eventSourceUnixProcessID
+    local ownPid = hs.processInfo.processID
     eventTap = hs.eventtap.new(
-        {hs.eventtap.event.types.keyDown, hs.eventtap.event.types.flagsChanged},
+        {hs.eventtap.event.types.keyDown, hs.eventtap.event.types.flagsChanged,
+         hs.eventtap.event.types.leftMouseDown},
         function(event)
             local evType = event:getType()
+            if evType == hs.eventtap.event.types.leftMouseDown then
+                -- Checked a moment later, so that a click that switches to another app doesn't count.
+                -- While recording, the click is probably on the pill's buttons.
+                if pastedApp and state == "idle" then hs.timer.doAfter(0.2, forgetPaste) end
+                return false
+            end
             local flags = event:getFlags()
 
             -- Delivery lag: the time from the key press to this callback. eventTime()
@@ -1377,6 +1399,12 @@ function M.init(cfg)
                     print("stt: fn+space pressed")
                     toggleRecording()
                     return true -- consume the event
+                end
+                -- Cmd+Tab leaves the app, our own Cmd+V is the paste itself, and 179 is the
+                -- fn key on its own, which starts the next recording
+                if pastedApp and event:getProperty(sourcePid) ~= ownPid and event:getKeyCode() ~= 179
+                   and not (flags.cmd and event:getKeyCode() == hs.keycodes.map["tab"]) then
+                    forgetPaste()
                 end
             end
 

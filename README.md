@@ -246,6 +246,8 @@ To dictate in more than 1 language:
 
 A tap of fn+Shift (less than 250 ms) switches to the next locale and shows it in a toast. The locale stays until the next tap, and fn+Space uses it too. While recording, the pill shows a 2-letter badge for the current locale.
 
+When you dictate again right after a paste, the new text starts with a space, so that sentences don't run together. A key press or a click in that app after the paste turns this off until the next paste, because the cursor may have moved. Switching to another app and back does not.
+
 #### LLM Post-Processing (Optional)
 
 When an Anthropic API key (Claude Haiku 5.5) or a Mistral API key (Mistral Small) is present in the keychain, transcribed text is sent to that API to remove filler words, fix punctuation/capitalization, and apply light grammar corrections. The pill overlay shows a purple "Polishing" spinner during this step. If the API call fails or times out (10s), the raw transcription is pasted instead. With the Apple backend, the whole transcript so far is also polished while you speak (one request at a time, the next one starts when the reply arrives), and a panel above the pill shows the latest polished version. When the last live polish covers the final transcript exactly, it is pasted without another request. With the Apple backend, the request also gives the locale of the recording (for example `es-CL`), so that the model does not guess the language.
