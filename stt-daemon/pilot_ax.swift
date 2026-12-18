@@ -56,6 +56,15 @@ func label(_ e: AXUIElement, _ role: String) -> String {
     if role == "AXTextField" || role == "AXTextArea", let v = string(e, "AXValue") {
         found = (found.map { $0 + ": " } ?? "") + v
     }
+    // A popup's name is often a separate text (Calendar's "Travel Time:"), and its title hides its value
+    if role == "AXPopUpButton" || role == "AXComboBox" {
+        let name = (attr(e, "AXTitleUIElement")).flatMap { string($0 as! AXUIElement, "AXValue") }
+            ?? string(e, "AXTitle") ?? string(e, "AXDescription")
+        let value = string(e, "AXValue")
+        if let n = name, let v = value, n != v { found = n.hasSuffix(":") ? "\(n) \(v)" : "\(n): \(v)" }
+    } else if let t = attr(e, "AXTitleUIElement"), let n = string(t as! AXUIElement, "AXValue") {
+        found = found.map { "\(n) \($0)" } ?? n
+    }
     // A button whose name is only a text inside it
     if found == nil, actionable.contains(role) {
         found = children(e).lazy.compactMap { string($0, "AXValue") ?? string($0, "AXTitle") ?? string($0, "AXDescription") }.first

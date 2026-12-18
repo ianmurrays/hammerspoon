@@ -72,7 +72,7 @@ local steps = {}          -- steps of the newest turn
 local MAX_TURNS = 50
 local scrollTop = nil     -- pt of history above the visible part once you scroll; nil shows the newest turn
 local synth, queue = nil, {}
-local panel, outline, hotkey, escTap, lockWatcher, handsFreeHotkey, typeHotkey, reviewTimer, scrollTap
+local panel, outline, hotkey, yesKey, noKey, escTap, lockWatcher, handsFreeHotkey, typeHotkey, reviewTimer, scrollTap
 local systemPrompt = ""   -- SYSTEM plus your soul, memory and skill list, read when a session starts
 local tasks = {}          -- running hs.task objects, so Lua's GC can't collect them
 local opusTask = nil
@@ -222,7 +222,10 @@ local function transcript(list, encode, max)
             local block, line = list[m].content[b], nil
             if block.type == "text" then line = (list[m].role == "user" and "USER: " or "PILOT: ") .. block.text
             elseif block.type == "tool_use" then line = "ACTION: " .. block.name .. " " .. encode(block.input)
-            elseif block.type == "tool_result" then line = (block.is_error and "FAILED: " or "RESULT: ") .. block.content end
+            elseif block.type == "tool_result" then
+                local c = type(block.content) == "table" and block.content[1].text .. "\n[screenshot]" or block.content
+                line = (block.is_error and "FAILED: " or "RESULT: ") .. c
+            end
             if line then
                 size = size + #line
                 if size > max then return "(older part left out)\n" .. table.concat(out, "\n") end
@@ -249,7 +252,20 @@ local function curlQuote(s)
     return '"' .. s:gsub("\\", "\\\\"):gsub('"', '\\"'):gsub("\n", "\\n"):gsub("\r", "\\r"):gsub("\t", "\\t") .. '"'
 end
 
-M._pure = {isRisky = isRisky, urlNeedsConfirm = urlNeedsConfirm, answer = answer,
+-- Width and height of a JPEG, read from its frame header. nil when it isn't one.
+local function jpegSize(bytes)
+    local i = 3
+    while i + 8 <= #bytes do
+        if bytes:byte(i) ~= 0xFF then return nil end
+        local m = bytes:byte(i + 1)
+        if m >= 0xC0 and m <= 0xCF and m ~= 0xC4 and m ~= 0xC8 and m ~= 0xCC then
+            return bytes:byte(i + 7) * 256 + bytes:byte(i + 8), bytes:byte(i + 5) * 256 + bytes:byte(i + 6)
+        end
+        i = i + 2 + bytes:byte(i + 2) * 256 + bytes:byte(i + 3)
+    end
+end
+
+M._pure = {isRisky = isRisky, jpegSize = jpegSize, urlNeedsConfirm = urlNeedsConfirm, answer = answer,
     takeSentences = takeSentences, curlQuote = curlQuote, badInput = badInput,
     parseWhen = parseWhen, newestMail = newestMail, transcript = transcript, isStuck = isStuck,
     historyView = historyView, baseSubject = baseSubject, parseMails = parseMails, sameMails = sameMails}
@@ -394,7 +410,7 @@ local function drawPanel()
         if pending.detail then y = y + 2; block(pending.detail, 12, DIM, 36) end
         y = y + 10
         local bw = (W - 2 * PAD - 8) / 2
-        for i, b in ipairs({{"no", "Cancel", {white = 1, alpha = 0.1}}, {"yes", "Confirm", {hex = BLUE}}}) do
+        for i, b in ipairs({{"no", "Cancel  ⌃N", {white = 1, alpha = 0.1}}, {"yes", "Confirm  ⌃Y", {hex = BLUE}}}) do
             local bx = MARGIN + PAD + (i - 1) * (bw + 8)
             add({id = b[1], type = "rectangle", action = "fill", fillColor = b[3], trackMouseUp = true,
                 roundedRectRadii = {xRadius = 15, yRadius = 15}, frame = {x = bx, y = y, w = bw, h = 30}})
@@ -647,6 +663,8 @@ end
 -- spoken: what to say when that is more than the question
 local function confirm(question, detail, yes, no, spoken)
     pending = {question = question, detail = detail, yes = yes, no = no}
+    -- Only while a question waits, so Ctrl+N and Ctrl+Y keep their usual meaning in apps
+    yesKey:enable(); noKey:enable()
     if steps[#steps] then steps[#steps].state = "ask" end
     drawPanel()
     log("confirm", question)
@@ -658,6 +676,7 @@ function M._resolve(what)
     local p = pending
     if not p then return end
     pending = nil
+    yesKey:disable(); noKey:disable()
     log("confirm", "answer: " .. what)
     if steps[#steps] then steps[#steps].state = "run" end
     drawPanel()
@@ -761,10 +780,14 @@ local function pressItem(n, alive, done)
         readWindow(function(list, why)
             if not list then return cb(nil, why) end
             if list.pid ~= old.pid then return cb(nil, "Another app came to the front. Call read_window again.") end
+            -- The closest match, not the first: rows of twins (Calendar's alert popups after +) sit under 40 px apart
+            local best, bestD
             for _, i in ipairs(list.items) do
-                if i.act and i.role == want.role and i.label == want.label
-                    and math.abs(i.x - want.x) < 40 and math.abs(i.y - want.y) < 40 then return cb(i) end
+                local dx, dy = math.abs(i.x - want.x), math.abs(i.y - want.y)
+                if i.act and i.role == want.role and i.label == want.label and dx < 40 and dy < 40
+                    and (not bestD or dx + dy < bestD) then best, bestD = i, dx + dy end
             end
+            if best then return cb(best) end
             cb(nil, "That control is gone or has moved. Call read_window again.")
         end)
     end
@@ -788,6 +811,91 @@ local function pressItem(n, alive, done)
     local name = want.label ~= "" and want.label or "a control without a name"
     confirm("Press " .. name:sub(1, 80) .. "?", "In " .. old.app .. ": " .. old.title, click,
         function(why) hideOutline(); done(false, why) end)
+end
+
+-- ── Screenshots, for what the accessibility list doesn't show ─────
+
+local lastLook = nil -- {list, id, frame, scale}: what click_at's coordinates refer to
+local MAX_EDGE = 1568 -- px; the API scales larger images down, and the coordinates would be off
+
+-- done(true, text, imageBlock): the front window with the press numbers drawn on it
+local function look(done)
+    readWindow(function(list, why)
+        if not list then return done(false, why) end
+        lastList, lastLook = list, nil
+        local win = hs.window.frontmostWindow()
+        local f = win and win:frame()
+        if not f or win:application():pid() ~= list.pid
+            or math.abs(f.x - list.window.x) > 2 or math.abs(f.y - list.window.y) > 2 then
+            return done(false, "Couldn't tell which window is in front. Call read_window.")
+        end
+        local snap = win:snapshot()
+        if not snap then return done(false, "macOS refused the screenshot: Hammerspoon needs Screen Recording permission.") end
+        local s = math.min(1, 1280 / math.max(f.w, f.h), math.sqrt(1100000 / (f.w * f.h)))
+        local c = hs.canvas.new({x = 0, y = 0, w = f.w * s, h = f.h * s})
+        c[1] = {type = "image", image = snap, imageScaling = "scaleToFit", frame = {x = 0, y = 0, w = f.w * s, h = f.h * s}}
+        for n, i in ipairs(list.items) do
+            if i.act and i.x >= f.x and i.y >= f.y and i.x < f.x + f.w and i.y < f.y + f.h then
+                local tag = {x = (i.x - f.x) * s, y = (i.y - f.y) * s, w = 6 + 6 * #tostring(n), h = 13}
+                c[#c + 1] = {type = "rectangle", action = "fill", fillColor = {hex = YELLOW, alpha = 0.9}, frame = tag}
+                c[#c + 1] = {type = "text", text = tostring(n), textSize = 10, textColor = {white = 0},
+                    frame = {x = tag.x + 3, y = tag.y, w = tag.w, h = tag.h}}
+            end
+        end
+        local data = c:imageFromCanvas():encodeAsURLString(true, "JPEG"):match("base64,(.*)$")
+        c:delete()
+        local w, h = jpegSize(data and hs.base64.decode(data) or "")
+        if not w or math.max(w, h) > MAX_EDGE then
+            log("error", "look: screenshot " .. tostring(w) .. "x" .. tostring(h))
+            return done(false, "The screenshot came out wrong. Use read_window and press.")
+        end
+        lastLook = {list = list, id = win:id(), frame = f, scale = f.w / w}
+        done(true, string.format("A screenshot of the front window, %d x %d pixels. Yellow tags are the numbers for press. "
+            .. "For something without a tag, use click_at with a pixel in this image.\n", w, h) .. describe(list),
+            {type = "image", source = {type = "base64", media_type = "image/jpeg", data = data}})
+    end)
+end
+
+-- Always asks first: a point has no name that isRisky could check
+local function clickAt(x, y, alive, done)
+    local seen = lastLook
+    if not seen or seen.list ~= lastList then return done(false, "Call look first: click_at needs the newest screenshot.") end
+    if TERMINALS[seen.list.bundle] then return done(false, "Pilot doesn't click in terminals.") end
+    local win = hs.window.frontmostWindow()
+    local f = win and win:frame()
+    if not f or win:id() ~= seen.id or math.abs(f.x - seen.frame.x) > 1 or math.abs(f.y - seen.frame.y) > 1
+        or math.abs(f.w - seen.frame.w) > 1 or math.abs(f.h - seen.frame.h) > 1 then
+        return done(false, "The window moved or changed since the screenshot. Call look again.")
+    end
+    local point = {x = f.x + x * seen.scale, y = f.y + y * seen.scale}
+    if point.x < f.x or point.y < f.y or point.x > f.x + f.w or point.y > f.y + f.h then
+        return done(false, "That point is outside the screenshot.")
+    end
+    -- What is under the point, so you know what you are agreeing to
+    local name = ""
+    local e = hs.axuielement.systemElementAtPosition(point)
+    if e then
+        for _, a in ipairs({"AXTitle", "AXDescription", "AXValue"}) do
+            local v = e:attributeValue(a)
+            if type(v) == "string" and v:match("%S") then name = v; break end
+        end
+    end
+    local spot = {x = point.x - 14, y = point.y - 14, w = 28, h = 28}
+    local function click()
+        pointAt(spot, point, alive, function(ok, reason)
+            if not ok then return done(false, reason) end
+            local front = hs.application.frontmostApplication()
+            if not front or front:pid() ~= seen.list.pid then return done(false, "Another app came to the front. Nothing was clicked.") end
+            pulse(point)
+            hs.eventtap.leftClick(point)
+            lastLook = nil
+            after(0.8, function() readAndRemember(function(_, text)
+                done(true, "Clicked. Call look again to see the result. The window now:\n" .. text) end) end)
+        end)
+    end
+    showOutline(spot)
+    confirm(name ~= "" and "Click " .. name:sub(1, 80) .. "?" or "Click the outlined spot?",
+        "In " .. seen.list.app .. ": " .. seen.list.title, click, function(why) hideOutline(); done(false, why) end)
 end
 
 -- Pastes into the focused field, where you can see it. undoFirst removes the previous draft.
@@ -1273,6 +1381,13 @@ tool("read_window", "Read the front window: its text, and its controls with a nu
 tool("press", "Click a control from the last window listing. Returns the new listing.", {item = int("Number in brackets")},
     function(input, alive, done) pressItem(input.item, alive, done) end)
 
+tool("look", "Take a screenshot of the front window, with the numbers for press drawn on its controls. Use it when read_window doesn't list what you need, or doesn't tell you which control is which.", {},
+    function(_, _, done) look(done) end)
+
+tool("click_at", "Click a pixel of the newest screenshot from look, for something that has no number. It asks the user first. Use press for anything with a number.",
+    {x = int("Pixels from the left of the screenshot"), y = int("Pixels from the top of the screenshot")},
+    function(input, alive, done) clickAt(input.x, input.y, alive, done) end)
+
 tool("type_text", "Type short text, such as a search, into the focused field. Never presses Return. For anything the user will send to a person, use ask_opus.",
     {text = str("Text to type")}, function(input, alive, done) typeHere(input.text, alive, false, done) end)
 
@@ -1544,7 +1659,7 @@ tool("suggestions", "Go through what the weekly review suggests Pilot should lea
 
 local SYSTEM = [[You are Pilot. You control the user's Mac with tools while they watch and talk or type to you. Spoken words come from speech recognition, so expect small mistakes.
 
-- Act right away, with as few steps as possible. Prefer the Mail, Calendar, Reminders and T3 Code tools over clicking. To click, use read_window and then press. Every press numbers the controls again, so press once per turn.
+- Act right away, with as few steps as possible. Prefer the Mail, Calendar, Reminders and T3 Code tools over clicking. To click, use read_window and then press. Every press numbers the controls again, so press once per turn. When read_window doesn't list what you need or doesn't tell you which control is which, call look and check the screenshot; press what has a number, and click_at only what doesn't.
 - ask_opus does all summarizing, judging and writing for people. You only answer short factual questions yourself, such as the time of the next meeting.
 - To reply to an email: mail_list, mail_open with reply, then ask_opus with source mail and destination type. Stop there and say the draft is ready. To send it when the user asks, press the Send button.
 - To archive emails: mail_list, then mail_archive with every id that matches. Names may be misheard, so match by sound and meaning.
@@ -1594,17 +1709,19 @@ local function runTools(calls)
             messages[#messages + 1] = {role = "user", content = results}
             return step()
         end
-        local function finish(ok, text)
+        local function finish(ok, text, image)
             if s ~= session then return end
             log(ok and "ok" or "FAILED", call.name .. " -> " .. text, (not ok or call.name == "advisor") and 2000 or nil)
-            results[i] = {type = "tool_result", tool_use_id = call.id, content = text ~= "" and text or "OK", is_error = not ok}
+            text = text ~= "" and text or "OK"
+            results[i] = {type = "tool_result", tool_use_id = call.id, is_error = not ok,
+                content = image and {{type = "text", text = text}, image} or text}
             nextCall(i + 1)
         end
         local t, input = TOOLS[call.name], call.input
         log("action", call.name .. " " .. hs.json.encode(input or {}), 1000)
         if not alive() then return finish(false, "Not executed: the user interrupted.") end
         -- Its number came from the listing Sonnet had when it wrote these calls
-        if call.name == "press" and lastList ~= listed then
+        if (call.name == "press" or call.name == "click_at") and lastList ~= listed then
             return finish(false, "Not executed: the controls were numbered again after you picked this one. Pick from the newest listing, and press once per turn.")
         end
         if i > 1 and results[i - 1].is_error then return finish(false, "Not executed: an earlier action failed.") end
@@ -1613,7 +1730,7 @@ local function runTools(calls)
         if bad then return finish(false, "Not executed: " .. bad .. ".") end
         local line = addStep(input.step)
         local called = false
-        local ok, err = pcall(t.run, input, alive, function(good, text)
+        local ok, err = pcall(t.run, input, alive, function(good, text, image)
             if called then return end
             called = true
             line.state = good and "ok" or "fail"
@@ -1625,7 +1742,7 @@ local function runTools(calls)
                 failures = 0
                 text = text .. "\nTwo actions in a row have failed. Call advisor before you try anything else."
             end
-            finish(good, text)
+            finish(good, text, image)
         end)
         if not ok and not called then
             called = true
@@ -1770,7 +1887,8 @@ local function clear()
     closeBox(true)
     quiet, scrollTop = false, nil
     session, gen = session + 1, gen + 1
-    running, paused, toolBusy, pending, lastList, lastDraft = false, false, false, nil, nil, nil
+    running, paused, toolBusy, pending, lastList, lastDraft, lastLook = false, false, false, nil, nil, nil, nil
+    if yesKey then yesKey:disable(); noKey:disable() end
     pointing, handsFree = false, false
     messages, inbox, turns, steps = {}, {}, {}, {}
     for t in pairs(tasks) do if type(t) == "userdata" then pcall(t.terminate, t) end end
@@ -1901,6 +2019,9 @@ function M.init(cfg)
     handsFreeHotkey = hs.hotkey.bind({"ctrl", "alt", "shift"}, key[2], M.toggleHandsFree)
     local typeKey = cfg.type_hotkey or {{"ctrl", "alt"}, "t"}
     typeHotkey = hs.hotkey.bind(typeKey[1], typeKey[2], M.type)
+    -- M._click: with the text box open, the answer goes in as typed text
+    yesKey = hs.hotkey.new({"ctrl"}, "y", function() M._click("yes") end)
+    noKey = hs.hotkey.new({"ctrl"}, "n", function() M._click("no") end)
     return M
 end
 
@@ -1910,6 +2031,7 @@ function M.stop()
     if hotkey then hotkey:delete(); hotkey = nil end
     if handsFreeHotkey then handsFreeHotkey:delete(); handsFreeHotkey = nil end
     if typeHotkey then typeHotkey:delete(); typeHotkey = nil end
+    if yesKey then yesKey:delete(); noKey:delete(); yesKey, noKey = nil, nil end
     if box then box:delete(); box = nil end
     if lockWatcher then lockWatcher:stop(); lockWatcher = nil end
 end

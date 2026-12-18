@@ -88,3 +88,9 @@ local a = p.parseMails("12\t<x@y>\tA <a@b>\tRe: hi\n13\tz\tB\t\n")
 assert(#a == 2 and a[1].id == "12" and a[1].header == "<x@y>" and a[1].subject == "Re: hi" and a[2].subject == "")
 assert(p.sameMails(a, {a[2], a[1]}) and not p.sameMails(a, {a[1]}) and not p.sameMails({a[1]}, a))
 print("pilot: ok")
+
+-- A JPEG of 70 x 30 px, cut after its frame header
+local jpeg = ("ffd8ffe000104a46494600010100000100010000ffc0001108001e004603012200021101031101"):gsub("..", function(h) return string.char(tonumber(h, 16)) end)
+local jw, jh = p.jpegSize(jpeg)
+assert(jw == 70 and jh == 30, "jpegSize")
+assert(p.jpegSize("not a jpeg") == nil)
