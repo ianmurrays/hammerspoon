@@ -728,7 +728,6 @@ handleMessage = function(data)
         local wavPath = msg.wav_path
         if live.polished and live.polishedRaw == msg.text then
             -- The live polish already covers the whole transcript: paste it without another round trip
-            playTone("done")
             showPasted(live.polished)
             deliverText(live.polished)
             appendHistory(msg.text, live.polished)
@@ -747,7 +746,6 @@ handleMessage = function(data)
                     cleanupWav(wavPath)
                     return
                 end
-                playTone("done")
                 showPasted(text)
                 deliverText(text)
                 appendHistory(rawText, text)
@@ -756,7 +754,6 @@ handleMessage = function(data)
                 resetIdleTimer()
             end)
         else
-            playTone("done")
             showPasted(msg.text)
             deliverText(msg.text)
             appendHistory(msg.text, nil)
@@ -1355,7 +1352,6 @@ function M.init(cfg)
         local dir = "/System/Library/PrivateFrameworks/AssistantServices.framework/Versions/A/Resources/"
         tones.start = hs.sound.getByFile(dir .. "dt-begin.caf") or hs.sound.getByName("Tink")
         tones.stop  = hs.sound.getByFile(dir .. "dt-confirm.caf") or hs.sound.getByName("Pop")
-        tones.done  = hs.sound.getByName("Glass")
         for _, snd in pairs(tones) do
             if snd then snd:volume(0.5) end
         end

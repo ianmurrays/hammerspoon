@@ -345,7 +345,6 @@ The daemon also saves each recording to a temporary WAV file in `/tmp/` before t
 By default, the STT module plays subtle macOS system sounds at key moments:
 - **Tink** — recording starts
 - **Pop** — recording stops
-- **Glass** — transcription/polishing complete
 
 It also pauses any currently playing media (Spotify, Music, YouTube, etc.) when recording starts and resumes it when recording stops. Media state detection uses [`media-control`](https://github.com/ungive/media-control), which must be installed via Homebrew:
 
