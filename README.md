@@ -189,7 +189,7 @@ security add-generic-password -a "$USER" -s "slack-status-token" -w "YOUR_TOKEN"
 # Klipy GIF search API key (https://partner.klipy.com)
 security add-generic-password -a "$USER" -s "klipy-api-key" -w "YOUR_API_KEY"
 
-# Anthropic API key for STT post-processing with Claude Haiku (optional; asks for the key)
+# Anthropic API key for STT post-processing with Claude Sonnet (optional; asks for the key)
 security add-generic-password -a "$USER" -s "anthropic-api-key" -w
 
 # Mistral API key for STT post-processing (used when there is no Anthropic key — omit both to disable)
@@ -251,7 +251,7 @@ When you dictate again right after a paste, the new text starts with a space, so
 
 #### LLM Post-Processing (Optional)
 
-When an Anthropic API key (Claude Haiku 5.5) or a Mistral API key (Mistral Small) is present in the keychain, transcribed text is sent to that API to remove filler words, fix punctuation/capitalization, and apply light grammar corrections. The pill overlay shows a purple "Polishing" spinner during this step. If the API call fails or times out (10s), the raw transcription is pasted instead. With the Apple backend, the whole transcript so far is also polished while you speak (one request at a time, the next one starts when the reply arrives), and a panel above the pill shows the latest polished version. When the last live polish covers the final transcript exactly, it is pasted without another request. With the Apple backend, the request also gives the locale of the recording (for example `es-CL`), so that the model does not guess the language.
+When an Anthropic API key (Claude Sonnet 5.5) or a Mistral API key (Mistral Small) is present in the keychain, transcribed text is sent to that API to remove filler words, fix punctuation/capitalization, and apply light grammar corrections. The pill overlay shows a purple "Polishing" spinner during this step. If the API call fails or times out (10s), the raw transcription is pasted instead. With the Apple backend, the whole transcript so far is also polished while you speak (one request at a time, the next one starts when the reply arrives), and a panel above the pill shows the latest polished version. When the last live polish covers the final transcript exactly, it is pasted without another request. With the Apple backend, the request also gives the locale of the recording (for example `es-CL`), so that the model does not guess the language.
 
 Configuration options in `init.lua`:
 

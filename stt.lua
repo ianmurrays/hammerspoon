@@ -582,11 +582,12 @@ local function llmRequest(rawText, callback)
     local anthropic = config.llm_api_url:find("api.anthropic.com", 1, true) ~= nil
     local payload, headers
     if anthropic then
-        -- Thinking is on by default and would only add latency here
+        -- Thinking is on by default and would only add latency here. Haiku turns it off with
+        -- "disabled"; Sonnet rejects that and takes "between_tools", which also skips thinking.
         payload = {
             model = config.llm_model,
             max_tokens = 8192,
-            thinking = {type = "disabled"},
+            thinking = {type = config.llm_model:find("haiku", 1, true) and "disabled" or "between_tools"},
             output_config = {effort = "low"},
             system = prompt,
             messages = {user},
@@ -623,7 +624,23 @@ local function llmRequest(rawText, callback)
             callback(nil)
             return
         end
-        callback((content:gsub("</?transcript>", ""):match("^%s*(.-)%s*$")))
+        content = content:gsub("</?transcript>", ""):match("^%s*(.-)%s*$")
+        -- The newest request, to replay against other models. Overwritten by every request.
+        local f = io.open(HISTORY_DIR .. "/last-polish.json", "w")
+        if f then
+            f:write(hs.json.encode({model = config.llm_model, system = prompt, user = user.content, output = content}, true))
+            f:close()
+        end
+        -- Cleaning only removes words. A reply much longer than the transcript has added
+        -- content, usually from <screen>, which the prompt alone doesn't stop.
+        -- ponytail: word count heuristic; 0 of 373 history entries before 2026-12-20 tripped it
+        local rawWords, words = select(2, rawText:gsub("%S+", "")), select(2, content:gsub("%S+", ""))
+        if words > rawWords + 3 and words > rawWords * 1.15 then
+            print("stt: LLM added words (" .. rawWords .. " -> " .. words .. "), using raw text")
+            callback(nil)
+            return
+        end
+        callback(content)
     end)
 end
 

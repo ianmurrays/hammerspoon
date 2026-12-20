@@ -54,7 +54,7 @@ return M
 All secrets are stored in macOS Keychain, never in code. Retrieved via `security find-generic-password`:
 - `slack-status-token` — Slack API token (xoxp-...)
 - `klipy-api-key` — Klipy GIF search API key
-- `anthropic-api-key` — STT polish with Claude Haiku (falls back to `mistral-api-key`)
+- `anthropic-api-key` — STT polish with Claude Sonnet (falls back to `mistral-api-key`)
 - `mistral-api-key` — STT polish with Mistral Small when there is no Anthropic key
 - `scratchpad-encryption-key` — AES-256-CBC key for scratchpad encryption
 
